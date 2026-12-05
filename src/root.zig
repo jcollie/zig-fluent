@@ -87,6 +87,13 @@ pub const Locale = @import("locale.zig").Locale;
 /// the language they read.
 pub const Categories = @import("locale.zig").Categories;
 
+/// Choosing which of the translations shipped serve the languages a user
+/// asked for, best first: `fluent-langneg`'s filtering strategy, with CLDR's
+/// likely subtags so that `ko` finds `ko-KR` and `zh-TW` does not find `zh`.
+pub const negotiate = negotiate_mod.negotiate;
+pub const NegotiateOptions = negotiate_mod.Options;
+const negotiate_mod = @import("negotiate.zig");
+
 /// Reading the user's language out of a POSIX environment: `LANGUAGE`,
 /// `LC_ALL`, `LC_MESSAGES` and `LANG`, none of which are language tags.
 pub const posix = @import("posix.zig");
@@ -120,6 +127,7 @@ pub const builtins = @import("builtins.zig");
 test {
     _ = syntax;
     _ = @import("locale.zig");
+    _ = negotiate_mod;
     _ = posix;
     _ = windows;
     _ = darwin;

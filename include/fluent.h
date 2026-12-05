@@ -53,10 +53,10 @@
  * ## What is deliberately not here
  *
  * **Locale negotiation.** Choosing which of the translations you shipped best
- * serves what the user asked for is the application's business, not this
- * library's -- how much of a mismatch to tolerate, and what to fall back to,
- * is a product decision. `fluent_preferred_locales` tells you what was asked
- * for; comparing that against what you have is a loop you write.
+ * serves what the user asked for is `fluent.negotiate` in the Zig API, and
+ * has no C binding yet. `fluent_preferred_locales` tells you what was asked
+ * for; comparing that against what you have is a loop you write, as
+ * `examples/common/catalog.c` does.
  *
  * **Time zones.** Dates are read in UTC. Attaching an IANA zone means holding
  * a parsed TZif, which belongs to zig-datetime rather than to Fluent, and

@@ -243,9 +243,10 @@ fluent_tag wanted[8];
 size_t count = fluent_preferred_locales(wanted, 8);
 ```
 
-Three things are Zig-only. **Locale negotiation** — choosing which of the
-translations you shipped best serves what was asked for — is the application's
-decision rather than this library's, in C exactly as in Zig. **Time zones**
+Three things are Zig-only. **Locale negotiation** — `fluent.negotiate`,
+choosing which of the translations you shipped best serves what was asked for
+— has no C binding yet, so a C program compares the tags itself, as
+`examples/common/catalog.c` does. **Time zones**
 would mean handing C a parsed TZif, which belongs to `zig-datetime`; dates are
 read in UTC. **Custom functions** need a Zig callback. `include/fluent.h` says
 the same, since it is the file a C programmer will actually read.
@@ -537,16 +538,34 @@ all three need not branch:
 ```zig
 var buffer: [8]fluent.Locale = undefined;
 const wanted = fluent.system.preferredLocales(&buffer, init.environ_map);
-const bundle = negotiate(&bundles, wanted);
+
+// `shipped` holds the locale of each bundle, in the same order, with the
+// source language first.
+var order: [shipped.len]usize = undefined;
+const chain = fluent.negotiate(wanted, &shipped, .{ .default = 0 }, &order);
+const bundle = &bundles[chain[0]];
 
 fluent.system.applyCategories(bundle, fluent.system.categories(init.environ_map));
 ```
 
-Choosing among the bundles you shipped is left to the application: how much of a
-mismatch to tolerate is a product decision rather than a fact about locales.
-`examples/greeting.zig` writes out one reasonable answer in about forty lines —
-each requested locale in turn, and for each, the closest bundle by tag, then by
-language and script, then by language alone.
+`fluent.negotiate` returns every translation that serves some requested
+language, best first, ending with the default. That makes it a fallback chain:
+format with the first bundle, and when a message is missing there, ask the
+next. It follows the "filtering" strategy of `fluent-langneg`, the library
+fluent.js uses. For each requested locale in turn it takes, from what was
+shipped:
+
+1. the same tag;
+2. a broader tag in the same script: `en` for `en-GB`;
+3. the same locale once both are filled in from CLDR's likely subtags: `ko-KR`
+   for `ko`, `zh-CN` for `zh`, `zh-TW` for `zh-Hant`;
+4. the same language and script in another region: `pt-BR` for `pt-PT`.
+
+A different script never matches. Plain `sr` is Cyrillic and plain `zh` is
+Simplified, so neither is offered to someone who asked for `sr-Latn` or
+`zh-TW`. Everything one requested locale matches comes before anything the next
+one does, so the user's order outranks the closeness of the match.
+`examples/greeting.zig` shows the whole thing in one program.
 
 **The environment is asked first on every platform**, Windows and macOS
 included, because a shell that sets `LANG` was set up on purpose — somebody
@@ -577,8 +596,9 @@ Spelled out, rather than through `fluent.system`:
 var wanted: [8]fluent.Locale = undefined;
 const chain = fluent.posix.fromEnviron(&wanted, init.environ_map);
 
-// 2. Pick a bundle — yours to decide.
-const bundle = negotiate(&bundles, chain);
+// 2. Pick the bundle that serves them best.
+var order: [shipped.len]usize = undefined;
+const bundle = &bundles[fluent.negotiate(chain, &shipped, .{ .default = 0 }, &order)[0]];
 
 // 3. Format the way this user writes numbers and dates.
 const category = fluent.posix.categoriesFromEnviron(init.environ_map);
@@ -1063,6 +1083,8 @@ one so that the cost falls on whoever runs that step.
   <https://github.com/projectfluent/fluent.js>
 - Project Fluent. *fluent-rs: Rust implementation of Project Fluent*.
   <https://github.com/projectfluent/fluent-rs>
+- Project Fluent. *@fluent/langneg: language negotiation for Fluent*.
+  <https://github.com/projectfluent/fluent.js/tree/main/fluent-langneg>
 - Carr, S. F., and other CLDR committee members. *Unicode Technical Standard
   #35: Unicode Locale Data Markup Language (LDML) Part 3: Numbers* (Version
   49). Unicode Consortium.
@@ -1085,6 +1107,10 @@ one so that the cost falls on whoever runs that step.
 - Phillips, A., & Davis, M. (2009, September). *Tags for Identifying Languages*
   (RFC 5646, BCP 47). Internet Engineering Task Force.
   <https://www.rfc-editor.org/info/rfc5646>
+- Davis, M., and other CLDR committee members. (2026, October 21). *Unicode
+  Technical Standard #35: Unicode Locale Data Markup Language (LDML) Part 1:
+  Core* (Version 49). Unicode Consortium.
+  <https://www.unicode.org/reports/tr35/>
 - The Open Group. (2024). *The Open Group Base Specifications Issue 8* (IEEE
   Std 1003.1-2024). <https://pubs.opengroup.org/onlinepubs/9799919799/>
 - Apple Inc. *CFPreferencesCopyAppValue(_:_:)*. Apple Developer Documentation.
@@ -1110,13 +1136,14 @@ one so that the cost falls on whoever runs that step.
 - Microsoft. *Application Manifests*. Win32 API documentation.
   <https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests>
 
-The first four are Fluent itself. The grammar in `spec/fluent.ebnf` is what
+The first five are Fluent itself. The grammar in `spec/fluent.ebnf` is what
 `src/syntax/` implements, and the repository holding it also holds the reference
 parser and the 39 conformance fixtures. The guide is the prose the syntax is
 explained in. `fluent.js` is the reference implementation, and the source of the
 62 structure fixtures and of the `E00NN` codes in `src/syntax/errors.zig`;
 `fluent-rs` holds the 180 resolver fixtures, which are the only thing anywhere
 that says what a bundle must *do* rather than what a parser must build.
+`@fluent/langneg` is where the matching `fluent.negotiate` does comes from.
 
 The next seven are the formatting. Parts 3 and 4 of UTS #35 define the pattern
 vocabulary the CLDR tables are read through — the field letters, the widths, the
@@ -1126,8 +1153,9 @@ is the oracle the date and number matrices are compared against: 79.1 for
 CLDR 49 itself, and 78.3 as it ships inside V8. ECMA-402 is where the option names came from, because they are what `NUMBER()`
 and `DATETIME()` are given in an FTL file.
 
-The next four are how a locale is found: BCP 47 for the tag syntax and the case
-normalization `Locale.parse` applies, the POSIX Base Specifications for what the
+The next five are how a locale is found: BCP 47 for the tag syntax and the case
+normalization `Locale.parse` applies, Part 1 of UTS #35 for the likely-subtags
+algorithm `Locale.maximize` implements, the POSIX Base Specifications for what the
 `LC_*` variables mean and which of them wins, and Apple's and Microsoft's
 documentation for the two platforms that answer somewhere other than the
 environment.
@@ -1138,8 +1166,6 @@ output becomes, Apple's SwiftUI and Swift Package Manager documentation,
 Clang's module documentation for the `module.modulemap` that makes `fluent.h`
 importable from Swift, and three Win32 pages for the controls, the UTF-8 to
 UTF-16 conversion and the application manifest.
-
-All twenty-three are in the `zig-fluent` Zotero collection.
 
 ## Where this lives
 

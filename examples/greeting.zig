@@ -96,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
         for (errors.items) |err| std.debug.panic("{s}: {f}", .{ entry.tag, err });
     }
 
-    const chosen = negotiate(&bundles, wanted);
+    const chosen = &bundles[negotiate(&bundles, wanted)];
 
     // POSIX lets a user set the language apart from the way numbers and dates
     // are written, and it is an ordinary thing to want: English messages with
@@ -179,46 +179,18 @@ fn say(
 
 // -- what we have ------------------------------------------------------------
 
-/// The bundle that best serves the locales the user asked for.
+/// The index of the bundle that best serves the locales the user asked for.
 ///
-/// Each requested locale is tried in turn, and for each one the bundles are
-/// searched for the closest match: the same tag, then the same language and
-/// script, then merely the same language. Asking in that order matters --
-/// somebody who asks for `fr` before `en` should get French even though an
-/// `en-US` bundle exists and is a better match for nothing they said.
-///
-/// When nothing matches, the first bundle. It is the source locale, its
-/// translation is by construction complete, and printing English is a better
-/// outcome than printing message names.
-pub fn negotiate(bundles: []fluent.Bundle, requested: []const Locale) *fluent.Bundle {
-    for (requested) |want| {
-        // Exact, then language and script, then language: three passes rather
-        // than one, so that a better match later in the list beats a worse
-        // match earlier in it.
-        for (0..3) |pass| {
-            for (bundles) |*bundle| {
-                if (matches(&bundle.locale, &want, pass)) return bundle;
-            }
-        }
-    }
-    return &bundles[0];
-}
-
-/// Whether `have` serves `want` at a given level of exactness.
-fn matches(have: *const Locale, want: *const Locale, pass: usize) bool {
-    if (!std.mem.eql(u8, have.language(), want.language())) return false;
-    return switch (pass) {
-        0 => have.eql(want),
-        1 => scriptsAgree(have, want),
-        else => true,
-    };
-}
-
-/// Whether two locales name the same script, counting "unstated" as agreeing.
-fn scriptsAgree(a: *const Locale, b: *const Locale) bool {
-    const left = a.script() orelse return true;
-    const right = b.script() orelse return true;
-    return std.mem.eql(u8, left, right);
+/// `fluent.negotiate` does the matching and returns a whole fallback chain,
+/// best first; this program formats with one bundle, so it takes the head.
+/// When nothing matches, that is the first bundle: the source locale, whose
+/// translation is by construction complete, and English is a better outcome
+/// than message names.
+pub fn negotiate(bundles: []const fluent.Bundle, requested: []const Locale) usize {
+    var shipped: [catalog.len]Locale = undefined;
+    for (bundles, shipped[0..bundles.len]) |*bundle, *locale| locale.* = bundle.locale;
+    var order: [catalog.len]usize = undefined;
+    return fluent.negotiate(requested, shipped[0..bundles.len], .{ .default = 0 }, &order)[0];
 }
 
 // -- tests -------------------------------------------------------------------
@@ -243,23 +215,23 @@ test negotiate {
     var buffer: [max_requested]Locale = undefined;
 
     // An exact tag.
-    try testing.expectEqualStrings("de", negotiate(bundles, fluent.posix.fromList(&buffer, "de")).locale.tag());
+    try testing.expectEqualStrings("de", bundles[negotiate(bundles, fluent.posix.fromList(&buffer, "de"))].locale.tag());
     // A region we do not ship falls back to the language we do.
-    try testing.expectEqualStrings("de", negotiate(bundles, fluent.posix.fromList(&buffer, "de_AT")).locale.tag());
+    try testing.expectEqualStrings("de", bundles[negotiate(bundles, fluent.posix.fromList(&buffer, "de_AT"))].locale.tag());
     // And a language we do not ship at all falls through to the next asked
     // for, rather than to the source locale.
     try testing.expectEqualStrings(
         "fr",
-        negotiate(bundles, fluent.posix.fromList(&buffer, "is:fr:de")).locale.tag(),
+        bundles[negotiate(bundles, fluent.posix.fromList(&buffer, "is:fr:de"))].locale.tag(),
     );
     // Order is the user's, not ours: `fr` before `en` means French, even
     // though `en-US` is on the shelf.
-    try testing.expectEqualStrings("fr", negotiate(bundles, fluent.posix.fromList(&buffer, "fr:en")).locale.tag());
+    try testing.expectEqualStrings("fr", bundles[negotiate(bundles, fluent.posix.fromList(&buffer, "fr:en"))].locale.tag());
     // Nothing asked for, or nothing we have: the source locale.
-    try testing.expectEqualStrings("en-US", negotiate(bundles, &.{}).locale.tag());
+    try testing.expectEqualStrings("en-US", bundles[negotiate(bundles, &.{})].locale.tag());
     try testing.expectEqualStrings(
         "en-US",
-        negotiate(bundles, fluent.posix.fromList(&buffer, "is:mt")).locale.tag(),
+        bundles[negotiate(bundles, fluent.posix.fromList(&buffer, "is:mt"))].locale.tag(),
     );
 }
 

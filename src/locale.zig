@@ -263,6 +263,50 @@ pub const Locale = struct {
         try testing.expectEqual(@as(?usize, 1), (try Locale.parse("pt-BR")).lookup(keys));
         try testing.expectEqual(@as(?usize, null), (try Locale.parse("zz")).lookup(keys));
     }
+
+    /// The locale with its script and region filled in from CLDR's likely
+    /// subtags, which is UTS #35's "Add Likely Subtags": `zh` is
+    /// `zh-Hans-CN`, `zh-TW` is `zh-Hant-TW`, `sr-ME` is `sr-Latn-ME`.
+    ///
+    /// A subtag the locale already has is kept, so `en-GB` stays British
+    /// however American the likely `en` is. A language CLDR has no locale
+    /// data for comes back as it went in, with nothing filled in.
+    pub fn maximize(self: *const Locale) Locale {
+        if (self.script_len != 0 and self.region_len != 0) return self.*;
+
+        const likely = @import("cldr/likely.zig");
+        const expanded = self.lookup(likely.keys) orelse return self.*;
+        const found = parse(likely.values[expanded]) catch return self.*;
+
+        var buffer: [max_tag_len]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        w.writeAll(self.language()) catch unreachable;
+        if (self.script() orelse found.script()) |s| w.print("-{s}", .{s}) catch unreachable;
+        if (self.region() orelse found.region()) |r| w.print("-{s}", .{r}) catch unreachable;
+        return parse(w.buffered()) catch self.*;
+    }
+
+    test maximize {
+        const cases = [_]struct { in: []const u8, out: []const u8 }{
+            .{ .in = "zh", .out = "zh-Hans-CN" },
+            .{ .in = "zh-TW", .out = "zh-Hant-TW" },
+            .{ .in = "zh-Hant", .out = "zh-Hant-TW" },
+            .{ .in = "sr", .out = "sr-Cyrl-RS" },
+            .{ .in = "sr-ME", .out = "sr-Latn-ME" },
+            .{ .in = "sr-Latn", .out = "sr-Latn-RS" },
+            .{ .in = "ko", .out = "ko-Kore-KR" },
+            .{ .in = "en-GB", .out = "en-Latn-GB" },
+            .{ .in = "pt", .out = "pt-Latn-BR" },
+            .{ .in = "es-419", .out = "es-Latn-419" },
+            // Already whole, and a language CLDR knows nothing of.
+            .{ .in = "en-Shaw-US", .out = "en-Shaw-US" },
+            .{ .in = "qaa", .out = "qaa" },
+        };
+        for (cases) |case| {
+            const locale = try Locale.parse(case.in);
+            try testing.expectEqualStrings(case.out, locale.maximize().tag());
+        }
+    }
 };
 
 /// One locale per formatting category.

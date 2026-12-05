@@ -64,6 +64,7 @@ pub fn main(init: std.process.Init) !void {
     try generatePlurals(arena, io, core, out_dir);
     try generateNumbers(arena, io, core, numbers, out_dir);
     try generateDates(arena, io, core, dates, out_dir);
+    try generateLikely(arena, io, core, out_dir);
 }
 
 // -- plural rules ------------------------------------------------------------
@@ -1461,4 +1462,78 @@ fn writeNameArray(w: *std.Io.Writer, field: []const u8, values: []const []const 
         try w.print(" \"{f}\"", .{escaped(value)});
     }
     try w.writeAll(" },\n");
+}
+
+// -- likely subtags ----------------------------------------------------------
+
+/// Write `src/cldr/likely.zig`: CLDR's likely subtags, which say that `zh`
+/// is written in Han Simplified and spoken in China, `sr-ME` is Serbian in
+/// Latin script, and `ko` is `ko-Kore-KR`. Locale negotiation needs it to see
+/// that `ko` and `ko-KR` are the same thing while `zh` and `zh-TW` are not.
+///
+/// Trimmed to the languages CLDR has locale data or plural rules for. The
+/// full table is some 7,400 entries, most of them languages nothing in this
+/// library could format anyway; what is kept is about 300. The `und-` entries,
+/// which guess a language from a script or a region alone, are dropped too:
+/// negotiation always starts from a language.
+fn generateLikely(arena: Allocator, io: std.Io, core: std.Io.Dir, out_dir: std.Io.Dir) !void {
+    const available_text = try core.readFileAlloc(io, "availableLocales.json", arena, .limited(1 << 20));
+    const available = try std.json.parseFromSlice(std.json.Value, arena, available_text, .{});
+
+    var languages: std.StringHashMapUnmanaged(void) = .empty;
+    for (available.value.object.get("availableLocales").?.object.get("full").?.array.items) |locale| {
+        try languages.put(arena, languageOf(locale.string), {});
+    }
+    const plurals_text = try core.readFileAlloc(io, "supplemental/plurals.json", arena, .limited(16 << 20));
+    const plurals = try std.json.parseFromSlice(std.json.Value, arena, plurals_text, .{});
+    for (plurals.value.object.get("supplemental").?.object.get("plurals-type-cardinal").?.object.keys()) |tag| {
+        try languages.put(arena, languageOf(tag), {});
+    }
+
+    const likely_text = try core.readFileAlloc(io, "supplemental/likelySubtags.json", arena, .limited(4 << 20));
+    const likely = try std.json.parseFromSlice(std.json.Value, arena, likely_text, .{});
+    const table = likely.value.object.get("supplemental").?.object.get("likelySubtags").?.object;
+
+    const Entry = struct { key: []const u8, value: []const u8 };
+    var entries: std.ArrayList(Entry) = .empty;
+    var it = table.iterator();
+    while (it.next()) |entry| {
+        const language = languageOf(entry.key_ptr.*);
+        if (std.mem.eql(u8, language, "und")) continue;
+        if (!languages.contains(language)) continue;
+        try entries.append(arena, .{ .key = entry.key_ptr.*, .value = entry.value_ptr.*.string });
+    }
+    std.mem.sort(Entry, entries.items, {}, struct {
+        fn lessThan(_: void, a: Entry, b: Entry) bool {
+            return std.mem.order(u8, a.key, b.key) == .lt;
+        }
+    }.lessThan);
+
+    var out: std.Io.Writer.Allocating = .init(arena);
+    const w = &out.writer;
+    try writeHeader(w, "CLDR's likely subtags: the script and region a tag most likely means.");
+    try w.writeAll(
+        \\/// Tags with a missing script or region, sorted for a binary search.
+        \\pub const keys: []const []const u8 = &.{
+        \\
+    );
+    for (entries.items) |entry| try w.print("    \"{s}\",\n", .{entry.key});
+    try w.writeAll(
+        \\};
+        \\
+        \\/// What each of `keys` expands to: always language, script and region.
+        \\pub const values: []const []const u8 = &.{
+        \\
+    );
+    for (entries.items) |entry| try w.print("    \"{s}\",\n", .{entry.value});
+    try w.writeAll("};\n");
+
+    try writeFormatted(arena, io, out_dir, "likely.zig", out.written());
+    std.debug.print("gen-cldr: likely subtags: {d} entries\n", .{entries.items.len});
+}
+
+/// The language subtag of a CLDR tag, which CLDR always writes first.
+fn languageOf(tag: []const u8) []const u8 {
+    const end = std.mem.findAny(u8, tag, "-_") orelse tag.len;
+    return tag[0..end];
 }
