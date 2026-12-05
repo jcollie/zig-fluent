@@ -39,11 +39,11 @@ let
 
   # Every package, by the hash Zig knows it by, as Nix fetches it.
   packages = {
-    "datetime-0.1.0-6-va790YSQCKDso_W890jCFrSq9vGFA5wNqkYj6zIfSl" = fetchZigGit {
+    "datetime-0.1.1-6-va73ghSQDC0nvrecY7Ed7cVYWirjQjvTn6DZ9D2lim" = fetchZigGit {
       name = "datetime";
       url = "https://git.jcollie.dev/jeff/zig-datetime.git";
-      rev = "9cc1d4194bce0dfafb6b6481a02e36333068e4f0";
-      hash = "sha256-3vLxos46aNm0PGWrDnSIGtGSKy10yBeUyjORvXs0ra4=";
+      rev = "614f18dcd46b3521e8e584867e757c86b00552fd";
+      hash = "sha256-0BgqRBtyUb4NhEMHwJQ8STtEGnz/CsJTSOpZypzP0iU=";
     };
     "N-V-__8AAIOpDwArTWlivKjXIyxeLWkhCG3-bxprFW6tb094" = fetchurl {
       url = "https://data.iana.org/time-zones/releases/tzcode2026f.tar.gz";
