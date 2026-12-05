@@ -564,9 +564,10 @@ exact.
 ### On Windows
 
 Windows has none of those variables and answers the same two questions its own
-way. `fluent.windows` reads both, through
-[zigwin32](https://github.com/marlersoft/zigwin32) — generated from Microsoft's
-own metadata — wired in as a lazy dependency only when the target is Windows.
+way. `fluent.windows` reads both, through two functions declared by hand in
+`src/windows.zig` and used only when the target is Windows; [what a clean build
+downloads](#what-a-clean-build-downloads) says why they are not taken from a
+bindings package.
 
 | | POSIX | Windows |
 |---|---|---|
@@ -941,17 +942,22 @@ from it.
 
 ### What a clean build downloads
 
-This manifest declares two dependencies. `zig-datetime`, 1.1 MB, is the
-calendar, the IANA timezone database and the writing of CLDR patterns, and is
-always needed. `zigwin32` is 64 MB and is fetched only for a Windows target, so
-a build for anything else neither fetches nor compiles it.
+This manifest declares one dependency, `zig-datetime`, 1.1 MB: the calendar,
+the IANA timezone database and the writing of CLDR patterns.
 
-`zig-datetime` declares two of its own, `tzcode` and `tzdata`, which are the
-IANA sources its `-Dembed-tzdata` compiles with zic. They are 1.1 MB each, and
-they are the whole of what it adds.
+The Win32 and CoreFoundation functions this library calls are declared by hand
+in `src/windows.zig` and `src/darwin.zig` rather than taken from a bindings
+package. A dependency of a library is a dependency of everything that uses it,
+and is written into the Nix expression of every package downstream, even when
+it is lazy and only ever fetched for one target. The Win32 declarations are
+copied from [zigwin32](https://github.com/marlersoft/zigwin32), which is
+generated from Microsoft's own metadata, and say which commit they came from.
 
-So a clean Nix build of this library fetches four packages and 70 MB, of which
-64 MB is `zigwin32` and is only reached for a Windows target.
+`zig-datetime` follows the same rule, and declares two dependencies of its
+own, `tzcode` and `tzdata`: the IANA sources its `-Dembed-tzdata` compiles with
+zic, 1.1 MB each.
+
+So a clean Nix build of this library fetches three packages and 3.3 MB.
 
 `zig build conformance` adds three more, 7.4 MB for 245 KB of fixtures:
 

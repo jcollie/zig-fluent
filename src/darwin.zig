@@ -17,12 +17,12 @@
 //!
 //! ## On the declarations below
 //!
-//! These are written by hand, which is the thing this project avoids doing
-//! for Win32: `src/windows.zig` takes its bindings from `zigwin32` precisely
-//! because a hand-written `extern` is a fresh chance to get a calling
-//! convention or a parameter width wrong with nothing to check it against.
-//! There is no zigwin32 for CoreFoundation, so the same care has to come from
-//! somewhere else, and here it is narrowness: six functions and three types,
+//! These are written by hand, as `src/windows.zig`'s are, so that nothing
+//! using this library inherits a bindings package. A hand-written `extern` is
+//! a fresh chance to get a calling convention or a parameter width wrong with
+//! nothing to check it against; the Win32 ones are copied from generated
+//! bindings for that reason, but there are none for CoreFoundation, so the
+//! care has to come from somewhere else, and here it is narrowness: six functions and three types,
 //! every one of them documented as a `CFTypeRef`-shaped opaque pointer, no
 //! structs passed by value, no callbacks, no ownership passed anywhere except
 //! the `Copy` calls that this file releases itself.

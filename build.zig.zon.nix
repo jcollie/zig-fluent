@@ -39,11 +39,11 @@ let
 
   # Every package, by the hash Zig knows it by, as Nix fetches it.
   packages = {
-    "datetime-0.0.5-6-va77oNSQBdEKJDQz9ZcVAXaSsP1koIrmVhVDVpAg62" = fetchZigGit {
+    "datetime-0.1.0-6-va790YSQCKDso_W890jCFrSq9vGFA5wNqkYj6zIfSl" = fetchZigGit {
       name = "datetime";
       url = "https://git.jcollie.dev/jeff/zig-datetime.git";
-      rev = "0a14c1e324c9dd7aaf4e290eb71c37316f4aa281";
-      hash = "sha256-3nua7grFZTqks2NFvbNLe5WIM54o4n7BR9pbpn4o6XQ=";
+      rev = "9cc1d4194bce0dfafb6b6481a02e36333068e4f0";
+      hash = "sha256-3vLxos46aNm0PGWrDnSIGtGSKy10yBeUyjORvXs0ra4=";
     };
     "N-V-__8AAIOpDwArTWlivKjXIyxeLWkhCG3-bxprFW6tb094" = fetchurl {
       url = "https://data.iana.org/time-zones/releases/tzcode2026f.tar.gz";
@@ -52,16 +52,6 @@ let
     "N-V-__8AABivFQAnbHKeR2zPOnqTGTh1UamCtvXl06eSEe-C" = fetchurl {
       url = "https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz";
       hash = "sha256-AbSpHOxRZ+1IwR6Kt48gSM6teM6UsMr8rQroxaMETT0=";
-    };
-    "win32-42.0.39-preview-mX5pFbT94wOrQ1prMoIqaoW_wWazM7T14XVLnrvyafKS" = fetchzip {
-      name = "zigwin32";
-      url = "https://github.com/marlersoft/zigwin32/archive/e7573f0fe81d730bd54dd29af369fa393b372b76.tar.gz";
-      hash = "sha256-6AzDmyMrWNwUBlJW4hBgquRM9KsGSWFdnB9YzZwFwvU=";
-    };
-    "win32-42.0.39-preview-mX5pFc794wMcrMyFgsO1c4csBdowhpiqqwIyN_xjqI5z" = fetchzip {
-      name = "zigwin32";
-      url = "https://github.com/marlersoft/zigwin32/archive/fb2645891520f3e99931db17a7eba04057e87e89.tar.gz";
-      hash = "sha256-AHrMKAYCceE1V5PQHzdPnYljIzEQbDyyLvRVzRKGTn0=";
     };
   };
 

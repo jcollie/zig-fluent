@@ -4,19 +4,17 @@
     .fingerprint = 0x8d467dc1f396f537, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
-        // Two dependencies, and only one of them unconditional. The corpora
+        // One dependency. Win32 and CoreFoundation are declared by hand in
+        // `src/windows.zig` and `src/darwin.zig` rather than taken from a
+        // bindings package, so that nothing using this library inherits one.
+        // The corpora
         // this library is measured against and the CLDR data its tables are
         // generated from are each a project of their own, in `conformance/`
         // and `cldr/`, so that nothing here -- and nothing generated from
         // here -- carries 139 MB that a consumer of the library never reads.
         .datetime = .{
-            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#0a14c1e324c9dd7aaf4e290eb71c37316f4aa281",
-            .hash = "datetime-0.0.5-6-va77oNSQBdEKJDQz9ZcVAXaSsP1koIrmVhVDVpAg62",
-        },
-        .zigwin32 = .{
-            .url = "https://github.com/marlersoft/zigwin32/archive/fb2645891520f3e99931db17a7eba04057e87e89.tar.gz",
-            .hash = "win32-42.0.39-preview-mX5pFc794wMcrMyFgsO1c4csBdowhpiqqwIyN_xjqI5z",
-            .lazy = true,
+            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#9cc1d4194bce0dfafb6b6481a02e36333068e4f0",
+            .hash = "datetime-0.1.0-6-va790YSQCKDso_W890jCFrSq9vGFA5wNqkYj6zIfSl",
         },
     },
     .paths = .{

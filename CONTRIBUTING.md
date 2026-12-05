@@ -62,6 +62,12 @@ rather than synonyms.
   departs from them on purpose, the code says so and a test pins it.
 - **Parse errors keep Fluent's codes.** `E0001`–`E0029` and their wording match
   `fluent-syntax`, because other tools key off them.
+- **No bindings packages.** Win32 and CoreFoundation functions are declared by
+  hand in `src/windows.zig` and `src/darwin.zig`, so that nothing using this
+  library inherits a bindings package. Copy a Win32 declaration from
+  [zigwin32](https://github.com/marlersoft/zigwin32)'s generated source rather
+  than retyping it, and note the commit. A mistake is memory corruption on
+  Windows, and only the Windows CI job on the GitHub mirror will catch it.
 - **Nothing a translation does is an error.** Only running out of memory makes a
   library call fail. Problems in a translation are reported through
   `fluent.Errors` and rendered as fallbacks.

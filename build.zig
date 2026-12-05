@@ -34,20 +34,10 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    // Windows has none of POSIX's environment variables and answers with an
-    // API instead, so `src/windows.zig` needs bindings for two calls. Lazy,
-    // and only for that target, so a build for anything else neither fetches
-    // nor compiles them.
-    if (target.result.os.tag == .windows) {
-        if (b.lazyDependency("zigwin32", .{})) |zigwin32| {
-            mod.addImport("win32", zigwin32.module("win32"));
-        }
-    }
-
     // macOS keeps the user's language in its preferences rather than in the
-    // environment, and `src/darwin.zig` asks CoreFoundation for it. There is
-    // no zigwin32 for CoreFoundation, so the declarations are written by hand
-    // and this links the framework they need. Only for that target: the
+    // environment, and `src/darwin.zig` asks CoreFoundation for it. The
+    // declarations are written by hand, as `src/windows.zig`'s are, and this
+    // links the framework they need. Only for that target: the
     // framework does not exist elsewhere, and on a host without the macOS SDK
     // even a cross build cannot find it.
     if (target.result.os.tag.isDarwin()) {

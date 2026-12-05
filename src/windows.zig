@@ -32,9 +32,8 @@
 //! testable: the parsing is exercised on whatever machine runs the tests, on
 //! the byte sequences Windows would have produced. That matters more than
 //! usual here, because the half that cannot be tested from a Linux machine is
-//! the half where a mistake is a memory error rather than a wrong answer --
-//! which is also why the bindings come from `zigwin32` rather than from two
-//! hand-written `extern` declarations.
+//! the half where a mistake is a memory error rather than a wrong answer.
+//! The declarations it calls through are below, and say where they came from.
 
 const builtin = @import("builtin");
 const std = @import("std");
@@ -51,17 +50,42 @@ pub const Categories = @import("locale.zig").Categories;
 /// them in a branch it never takes.
 pub const available = builtin.os.tag == .windows;
 
-/// The Win32 bindings, imported only on the target that has them, so that a
-/// build for anything else neither fetches nor compiles them.
+/// The Win32 declarations, written here rather than taken from a bindings
+/// package, and referenced only on the target that has them.
 ///
-/// They come from `zigwin32`, which is generated from Microsoft's own Win32
-/// metadata. Writing the two `extern` declarations by hand looks like less
-/// machinery and is not: each is a fresh chance to get a calling convention or
-/// a parameter width wrong, with nothing to check it against, and a mistake
-/// would surface as corruption on the one platform that cannot be tested from
-/// here. `GetUserDefaultLocaleName` takes a `[*:0]u16` rather than the `[*]u16`
-/// it would have been easy to write.
-const win32 = if (available) @import("win32").everything else struct {};
+/// A package would be the safer source: `zigwin32` is generated from
+/// Microsoft's own metadata, so its signatures are right by construction. But
+/// a library's dependencies become every consumer's, and zigwin32 is 64 MB --
+/// a lazy dependency is still listed in the graph of everything that uses this
+/// one, and written into the Nix expression of every downstream package. Two
+/// functions and a constant do not justify that.
+///
+/// So they are copied, not retyped, from zigwin32's generated
+/// `dll/kernel32.zig` and `win32/globalization.zig` at commit
+/// `fb2645891520f3e99931db17a7eba04057e87e89`, which is generated from
+/// Microsoft's metadata. A mistake in one would be memory corruption on the
+/// one platform that cannot be tested from here, so they should be changed
+/// only by copying again. `GetUserDefaultLocaleName` takes a `[*:0]u16`
+/// rather than the `[*]u16` it would be easy to write. What proves them is CI
+/// on Windows, which calls both through the tests below.
+const win32 = struct {
+    /// <https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserpreferreduilanguages>
+    extern "kernel32" fn GetUserPreferredUILanguages(
+        dwFlags: u32,
+        pulNumLanguages: ?*u32,
+        pwszLanguagesBuffer: ?[*]u16,
+        pcchLanguagesBuffer: ?*u32,
+    ) callconv(.winapi) i32;
+
+    /// <https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultlocalename>
+    extern "kernel32" fn GetUserDefaultLocaleName(
+        lpLocaleName: [*:0]u16,
+        cchLocaleName: i32,
+    ) callconv(.winapi) i32;
+
+    /// Ask for BCP 47 names rather than numeric `LANGID`s.
+    const MUI_LANGUAGE_NAME: u32 = 8;
+};
 
 /// The longest locale name Windows will hand back, in UTF-16 code units.
 ///
