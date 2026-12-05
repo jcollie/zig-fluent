@@ -58,24 +58,101 @@ const fluent = b.dependency("fluent", .{ .target = target, .optimize = optimize 
 your_module.addImport("fluent", fluent.module("fluent"));
 ```
 
+Take the `shared-photos` message above as the English, and add two
+translations of it. Finnish has no grammatical gender, so its translation
+ignores `$userGender`, and it puts a counted noun in the partitive. Polish
+makes the past-tense verb agree with the person and has four plural forms. Its
+possessive, *swojego*, is the same for everyone.
+
+```ftl
+# fi.ftl
+shared-photos =
+    { $userName } lisäsi { $photoCount ->
+        [one] uuden kuvan
+       *[other] { $photoCount } uutta kuvaa
+    } virtaansa.
+```
+
+```ftl
+# pl.ftl
+shared-photos =
+    { $userName } { $userGender ->
+        [female] dodała
+       *[other] dodał
+    } { $photoCount ->
+        [one] nowe zdjęcie
+        [few] { $photoCount } nowe zdjęcia
+        [many] { $photoCount } nowych zdjęć
+       *[other] { $photoCount } nowego zdjęcia
+    } do swojego strumienia.
+```
+
+A `Bundle` holds the messages of one locale, so a program that ships three
+translations holds three bundles:
+
 ```zig
+const std = @import("std");
 const fluent = @import("fluent");
 
-var bundle: fluent.Bundle = try .init(gpa, try .parse("en-US"));
-defer bundle.deinit();
-try bundle.addResource(@embedFile("en-US.ftl"), .{}, null);
+/// The translations shipped with the program. The first is the language it was
+/// written in, and the one the others fall back to.
+const translations = [_]struct { tag: []const u8, source: []const u8 }{
+    .{ .tag = "en-US", .source = @embedFile("locales/en-US.ftl") },
+    .{ .tag = "fi", .source = @embedFile("locales/fi.ftl") },
+    .{ .tag = "pl", .source = @embedFile("locales/pl.ftl") },
+};
 
-const text = try bundle.format(gpa, "shared-photos", &.{
+var bundles: [translations.len]fluent.Bundle = undefined;
+var loaded: usize = 0;
+defer for (bundles[0..loaded]) |*bundle| bundle.deinit();
+
+for (translations) |t| {
+    bundles[loaded] = try .init(gpa, try .parse(t.tag));
+    loaded += 1;
+    try bundles[loaded - 1].addResource(t.source, .{}, null);
+}
+
+const args: fluent.Args = &.{
     .{ .name = "userName", .value = .{ .string = "Ada" } },
     .{ .name = "photoCount", .value = .num(3) },
     .{ .name = "userGender", .value = .{ .string = "female" } },
-}, null) orelse return error.NoSuchMessage;
-defer gpa.free(text);
+};
+
+// The same call and the same arguments, whatever the language.
+for (&bundles) |*bundle| {
+    const text = try bundle.format(gpa, "shared-photos", args, null) orelse continue;
+    defer gpa.free(text);
+    std.debug.print("{f}: {s}\n", .{ bundle.locale, text });
+}
 ```
 
-A `Bundle` holds the messages of one locale. An application that ships several
-translations holds one bundle per translation and asks each in turn: `format`
-returns null rather than failing when the message is not there.
+```text
+en-US: Ada added 3 new photos to her stream.
+fi: Ada lisäsi 3 uutta kuvaa virtaansa.
+pl: Ada dodała 3 nowe zdjęcia do swojego strumienia.
+```
+
+With a count of 5, the Polish becomes *5 nowych zdjęć*. With 22 it goes back to
+*22 nowe zdjęcia*. With 1.5 it is *1,5 nowego zdjęcia*, with the decimal comma
+Polish uses. The calling code doesn't change for any of them.
+
+The output above has been cleaned up slightly. By default each value passed in
+is wrapped in Unicode isolation marks (U+2068 and U+2069), so a right-to-left
+name can't scramble the sentence around it. Set `bundle.use_isolating = false`
+for output, like a terminal, that shows the marks instead of honoring them.
+
+A real program formats with one bundle, chosen to suit the user. [Finding the
+user's language](#finding-the-users-language) covers how to choose it. When a
+translation has fallen behind, fall back to the source language. `format`
+returns null for a message the bundle doesn't have, so a fallback takes one
+line:
+
+```zig
+fn say(gpa: std.mem.Allocator, chosen: *const fluent.Bundle, source: *const fluent.Bundle, id: []const u8, args: fluent.Args) !?[]u8 {
+    return try chosen.format(gpa, id, args, null) orelse
+        try source.format(gpa, id, args, null);
+}
+```
 
 ### Nothing else can fail
 
