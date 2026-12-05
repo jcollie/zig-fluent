@@ -171,7 +171,11 @@ library:
 # pointing PREFIX elsewhere takes the rule out of the graph entirely and this
 # example needs no Zig at all.
 ifeq ($(PREFIX),../../zig-out)
-$(LIBRARY): library
+# The empty recipe is not decoration. A rule with no recipe tells make that
+# nothing about the file changed, so it keeps the timestamp it read before
+# `library` ran and does not relink against the archive just rebuilt; with one,
+# make looks at the file again afterwards.
+$(LIBRARY): library ;
 endif
 
 clean:
