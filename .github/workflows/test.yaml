@@ -42,6 +42,12 @@ jobs:
       - name: Build
         run: zig build
 
+      # The C ABI against abi/. Every runner checks the type layouts, which
+      # are cross-compiled for all five targets; the exported symbols are
+      # read out of an ELF file, so only the Linux runner checks those.
+      - name: Check the C ABI
+        run: zig build test-abi
+
       # The three corpora, in `conformance/`: a project of its own so that two
       # monorepos and a spec repository stay out of this one's manifest. On
       # Linux only -- the fixtures say nothing about the platform, and

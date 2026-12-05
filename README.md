@@ -255,8 +255,37 @@ fluent_bundle *bundle = bundles[order[0]];
 
 Two things are Zig-only. **Time zones** would mean handing C a parsed TZif,
 which belongs to `zig-datetime`; dates are read in UTC. **Custom functions**
-need a Zig callback. `include/fluent.h` says
-the same, since it is the file a C programmer will actually read.
+need a Zig callback. `include/fluent.h` says the same, since it is the file a C
+programmer will actually read.
+
+The two options structs, `fluent_number_options` and `fluent_datetime_options`,
+start with a `size` member so that later releases can add options without
+breaking programs already built. Fill them in with their `_init` function
+rather than by hand:
+
+```c
+fluent_number_options options;
+fluent_number_options_init(&options, sizeof options);
+options.style = FLUENT_NUMBER_PERCENT;
+fluent_args_set_number_with(args, "ratio", 0.25, &options);
+```
+
+### Versions and the ABI
+
+Releases follow semantic versioning, and the C ABI is what the versions are
+about. Until 1.0, any minor release, 0.3 to 0.4 for instance, may break it. The
+shared library's SONAME stays `libfluent.so.0` throughout 0.x, so every
+exported function carries a symbol version naming the minor release instead,
+such as `fluent_version@FLUENT_0.3`. A program built against 0.3 is refused at
+load time by 0.4, with "version `FLUENT_0.3' not found", rather than running
+against an ABI that changed. Patch releases never change it. From 1.0 on, only
+a major release breaks the ABI, the SONAME becomes `libfluent.so.1`, and minor
+releases only add to it.
+
+CI holds every release to this. `zig build test-abi` compares the exported
+symbols and the layout of every type in `fluent.h`, on five targets, against the
+goldens committed in `abi/`, and fails on anything that isn't an addition.
+`fluent_version()` reports the version at run time.
 
 ## Checking translations: the `fluent` tool
 
@@ -879,6 +908,7 @@ $ zig build example                # the worked example, in your own language
 $ zig build test --summary all     # unit, round-trip, fuzz seeds
 $ zig build conformance            # the three external corpora, in conformance/
 $ zig build c                      # just the C library, header and .pc file
+$ zig build test-abi               # the C ABI against the goldens in abi/
 $ zig build check                  # compile everything without running it
 $ zig build run -- check FILE      # the command-line tool
 $ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
@@ -892,10 +922,13 @@ $ zig build fuzz-run -- --seconds 60
 `tests/cli/cases.zon`.
 
 `zig build test` also compiles `tests/c_api.c` with a C compiler against the
-installed header and links it against the static library, which is what catches
-the header and the implementation drifting apart. The tests inside `src/c.zig`
-run with `std.testing.allocator` in place of libc's, which is what lets them
-check the ownership rules rather than merely that nothing crashed.
+installed header and links it against the static library. The tests inside
+`src/c.zig` run with `std.testing.allocator` in place of libc's, which is what
+lets them check the ownership rules rather than merely that nothing crashed.
+Two of them hold `include/fluent.h`, as `translate-c` reads it, against the Zig
+side: every type's size, alignment, members and enum values, and every
+function's parameters, in both directions. That is what catches the hand-written
+header and the implementation drifting apart.
 
 The examples are built by CI rather than by `zig build test`, and no two of them
 can run on the same machine: the Linux runners build the plain C and the two GTK

@@ -27,6 +27,7 @@ $ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance
 $ zig build test --summary all
 $ zig build conformance
 $ zig build check
+$ zig build test-abi
 ```
 
 `zig build conformance` fetches three external corpora the first time it runs.
@@ -39,7 +40,8 @@ C library and the command-line tool.
 |---|---|
 | `src/syntax/` | the parser, serializer and JSON writer, a close port of `fluent-syntax` |
 | `src/` | the bundle, resolver, builtins, plural rules and locale handling |
-| `src/c.zig`, `include/fluent.h` | the C API, and its hand-written header |
+| `src/c.zig`, `src/c_types.zig`, `include/fluent.h` | the C API: its functions, its types, and the hand-written header |
+| `abi/` | the C ABI goldens `zig build test-abi` checks against; rewritten only by `zig build update-abi` |
 | `src/cli/` | the `fluent` command-line tool |
 | `src/cldr/` | tables generated from CLDR by `zig build gen-cldr`; never edit by hand |
 | `tests/` | tests from outside the library, the fuzz targets, and the CLI fixtures |
@@ -71,6 +73,60 @@ rather than synonyms.
 - **Nothing a translation does is an error.** Only running out of memory makes a
   library call fail. Problems in a translation are reported through
   `fluent.Errors` and rendered as fallbacks.
+
+## Changing the C API
+
+The C library's ABI is promised by version number, so a change to `fluent.h`
+is a change to what a release promises.
+
+**The policy.** Semantic versioning. Until 1.0, a minor release may break the
+ABI and a patch release may not. The SONAME is `libfluent.so.0` for all of 0.x,
+because Zig's build system names it after the major version alone, so `build.zig`
+generates a linker version script that exports every `fluent_*` function under
+one node for the minor release, `FLUENT_0.3`, inheriting nothing. A program
+linked against one 0.x release is refused by the next one at load time, rather
+than run against an ABI that may have changed. From 1.0, only a major release
+breaks the ABI, the SONAME is `libfluent.so.1`, and the version script becomes a
+hand-written `src/fluent.map` whose nodes are kept and inherited: `FLUENT_1.1`
+lists only the functions 1.1 added and inherits `FLUENT_1.0`. `build.zig` panics
+at 1.0 until that file exists.
+
+**What is compatible.** A new function. A new type. A new enum constant with a
+new name and a new number. A new member at the end of a *sized* struct, one
+whose first member is `size_t size`. Nothing else is: not a removed or renamed
+function, a changed parameter, a renumbered constant, or a member added to,
+moved within or removed from any other struct.
+
+**The rules that keep it so.**
+
+- Every enum is typed `FLUENT_ENUM_TYPED` and ends in a `_MAX_VALUE` sentinel at
+  `FLUENT_ENUM_MAX_VALUE`, which keeps it the size of an `int` on every
+  compiler. Its Zig side is `enum(c_int)` and non-exhaustive, because C may pass
+  any `int`.
+- A struct that might grow is sized, and is filled in by an `_init` function
+  that takes `sizeof` the caller's struct. A member added to one goes at the
+  end, and **its zero must mean its default**: an older caller's struct either
+  lacks the member or has zeroed padding where it now sits. `readSized` in
+  `src/c.zig` refuses a struct whose `size` is too small to be genuine, or that
+  sets a member this library does not know, rather than silently ignore what
+  was asked for.
+- Every type in the header is registered in `type_decls` in `src/c_types.zig`.
+  The header parity tests in `src/c.zig` fail on one that is not.
+
+**What checks it.**
+
+- `zig build test` holds the header, through `translate-c`, against the Zig
+  side: sizes, alignments, member offsets, enum values and function signatures,
+  in both directions.
+- `zig build test-abi` holds the build against the goldens in `abi/`: the
+  layout of every type on five targets, compiled for each without being run,
+  and the exported symbols with their version nodes, read from the shared
+  library on an ELF build. It accepts additions and fails on anything else, one
+  line per problem.
+
+**When the ABI changes on purpose**, run `zig build update-abi` and commit `abi/`
+in the same change, so that the break shows in the diff. A version bump to a new
+minor release changes every node in `abi/symbols.txt`, and needs the same.
 
 ## Tests
 

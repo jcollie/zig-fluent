@@ -265,6 +265,44 @@ pub fn build(b: *std.Build) void {
     });
     c_static.installHeader(b.path("include/fluent.h"), "fluent.h");
 
+    // Only `fluent_*` leaves the shared library, each tagged with a symbol
+    // version; everything else -- the sanitizer runtime, compiler-rt, the
+    // Zig standard library -- is local, so it cannot clash with another copy
+    // in the same process. ELF only: it is the format with symbol versions.
+    //
+    // During 0.x every minor release may break the ABI, and Zig's build
+    // system can only name the SONAME after the major version, so the SONAME
+    // is `libfluent.so.0` throughout. The version node is what tells 0.x
+    // releases apart instead: each exports everything under its own node
+    // alone, `FLUENT_0.3`, inheriting nothing, so a program linked against
+    // 0.2 is refused by the loader -- "version `FLUENT_0.2' not found" --
+    // rather than run against an ABI that changed under it. Generated from
+    // the manifest, so it cannot fall out of step with the version.
+    //
+    // At 1.0 this stops being right: nodes must then be kept and inherited,
+    // `FLUENT_1.1` adding to `FLUENT_1.0`, and the script becomes a file
+    // written by hand. The panic is there so that 1.0 cannot be tagged
+    // without noticing.
+    if (target.result.ofmt == .elf) {
+        const version = parseVersion(manifest.version);
+        if (version.major != 0) @panic("1.0: replace the generated version script with src/fluent.map; see CONTRIBUTING.md");
+        const script = b.addWriteFiles().add("fluent.map", b.fmt(
+            \\FLUENT_{d}.{d} {{
+            \\    global:
+            \\        fluent_*;
+            \\    local:
+            \\        *;
+            \\}};
+            \\
+        , .{ version.major, version.minor }));
+        c_shared.setVersionScript(script);
+        // Zig's own ELF linker, which a Debug build uses, accepts a version
+        // script and then ignores it: every symbol comes out global and
+        // unversioned. LLD honours it, and needs LLVM to feed it.
+        c_shared.use_llvm = true;
+        c_shared.use_lld = true;
+    }
+
     // Zig's own runtime helpers, put inside the library rather than left for
     // the linker to find. Zig links `compiler_rt` for you and `cc` does not,
     // so without this a static library built at anything but `-ODebug` fails
@@ -333,7 +371,85 @@ pub fn build(b: *std.Build) void {
     // Ownership is the whole of what `src/c.zig` does, and a C program cannot
     // check its own for leaks. These can, because in a test build that file's
     // allocator is `std.testing.allocator` rather than libc's.
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = c_mod })).step);
+    // The C API's tests, which include holding the header against the Zig
+    // side: `fluent_h` is translate-c's reading of `include/fluent.h`, and is
+    // imported by this build alone so that the library never translates it.
+    const fluent_h = b.addTranslateC(.{
+        .root_source_file = b.path("include/fluent.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const c_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/c.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "fluent", .module = mod },
+            .{ .name = "build_options", .module = c_options.createModule() },
+            .{ .name = "fluent_h", .module = fluent_h.createModule() },
+        },
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = c_test_mod })).step);
+
+    // -- the C ABI, against the goldens in abi/ -----------------------------
+    //
+    // `zig build test-abi` fails on any change to the C library a program
+    // compiled against the committed goldens would notice; `zig build
+    // update-abi` rewrites them after one made on purpose. The type layouts
+    // come from a small object compiled for each target below -- never run,
+    // only read -- and the symbols from the shared library just built, when
+    // that is an ELF file. See tools/abi_check.zig and CONTRIBUTING.md.
+    const abi_targets = [_][]const u8{
+        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
+        "x86-linux-gnu",
+        "x86_64-windows-gnu",
+        "aarch64-macos",
+    };
+    const abi_checker = b.addExecutable(.{
+        .name = "abi-check",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/abi_check.zig"),
+            .target = b.graph.host,
+            .optimize = .Debug,
+        }),
+    });
+    check_step.dependOn(&abi_checker.step);
+
+    const test_abi_step = b.step("test-abi", "Check the C library's ABI against the goldens in abi/");
+    const update_abi_step = b.step("update-abi", "Rewrite the goldens in abi/ from this build");
+    for ([_]struct { mode: []const u8, step: *std.Build.Step }{
+        .{ .mode = "check", .step = test_abi_step },
+        .{ .mode = "update", .step = update_abi_step },
+    }) |job| {
+        const run = b.addRunArtifact(abi_checker);
+        run.has_side_effects = true;
+        run.addArg(job.mode);
+        run.addDirectoryArg(b.path("abi"));
+        if (target.result.ofmt == .elf) run.addFileArg(c_shared.getEmittedBin()) else run.addArg("-");
+        for (abi_targets) |name| {
+            const abi_target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = name }) catch unreachable);
+            const manifest_object = b.addObject(.{
+                .name = b.fmt("abi-manifest-{s}", .{name}),
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("tools/abi_manifest.zig"),
+                    .target = abi_target,
+                    .optimize = .ReleaseSmall,
+                    .imports = &.{.{
+                        .name = "c_types",
+                        .module = b.createModule(.{
+                            .root_source_file = b.path("src/c_types.zig"),
+                            .target = abi_target,
+                            .optimize = .ReleaseSmall,
+                        }),
+                    }},
+                }),
+            });
+            run.addPrefixedFileArg(b.fmt("{s}=", .{name}), manifest_object.getEmittedBin());
+        }
+        job.step.dependOn(&run.step);
+    }
     test_step.dependOn(&b.addRunArtifact(
         b.addTest(.{ .root_module = pkg_config_writer.root_module }),
     ).step);

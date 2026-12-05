@@ -33,6 +33,12 @@ jobs:
       - name: Build
         run: nix develop -c zig build
 
+      # The C library's ABI against the goldens in abi/: every type's layout
+      # on five targets, and the exported symbols with their version nodes.
+      # An incompatible change fails here unless abi/ was updated with it.
+      - name: Check the C ABI
+        run: nix develop -c zig build test-abi
+
       # The tools nothing else compiles: the fuzz driver and the docs server.
       # Without this they could stop compiling and no test would notice.
       - name: Compile everything else

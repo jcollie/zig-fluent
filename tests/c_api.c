@@ -216,7 +216,8 @@ static void test_number_options(fluent_bundle *bundle)
 	 * locale, so the caller resolves it and passes the answer -- that is
 	 * what `currency_text` is for.
 	 */
-	fluent_number_options options = fluent_number_options_default();
+	fluent_number_options options;
+	fluent_number_options_init(&options, sizeof options);
 	options.style = FLUENT_NUMBER_CURRENCY;
 	options.currency = "EUR";
 	options.currency_text = "\xe2\x82\xac"; /* € */
@@ -227,7 +228,7 @@ static void test_number_options(fluent_bundle *bundle)
 		   "You paid \xe2\x82\xac" "12.50.", "a currency amount");
 
 	/* Digit counts are honoured, and -1 leaves them to the locale. */
-	options = fluent_number_options_default();
+	fluent_number_options_init(&options, sizeof options);
 	options.maximum_fraction_digits = 1;
 	check(fluent_args_set_number_with(args, "amount", 3.14159, &options),
 	      "amount = 3.1");
@@ -235,12 +236,35 @@ static void test_number_options(fluent_bundle *bundle)
 		   "You paid 3.1.", "a rounded number");
 
 	/* An out-of-range digit count is refused rather than trapping. */
-	options = fluent_number_options_default();
+	fluent_number_options_init(&options, sizeof options);
 	options.maximum_fraction_digits = 9999;
 	check(fluent_args_set_number_with(args, "amount", 3.14159, &options),
 	      "an absurd digit count is accepted");
 	check_contains(fluent_bundle_format(bundle, "total", args, NULL), "3.14",
 		       "and ignored rather than crashing");
+
+	/* Options that never went through the init function are refused. */
+	fluent_number_options zeroed;
+	memset(&zeroed, 0, sizeof zeroed);
+	check(!fluent_args_set_number_with(args, "amount", 1, &zeroed),
+	      "options with no size are refused");
+
+	/*
+	 * A caller compiled against a newer header, with a member this library
+	 * has never heard of: accepted while that member is left alone, refused
+	 * once it is set, because ignoring it would be a silent wrong answer.
+	 */
+	struct {
+		fluent_number_options known;
+		int64_t from_the_future;
+	} newer;
+	fluent_number_options_init(&newer.known, sizeof newer);
+	check(newer.from_the_future == 0, "init zeroes what it does not know");
+	check(fluent_args_set_number_with(args, "amount", 1, &newer.known),
+	      "a newer caller's options, unextended, are accepted");
+	newer.from_the_future = 7;
+	check(!fluent_args_set_number_with(args, "amount", 1, &newer.known),
+	      "a member this library lacks is refused once set");
 
 	fluent_args_free(args);
 }
@@ -253,7 +277,8 @@ static void test_datetime_options(fluent_bundle *bundle)
 	/* 2026-02-14T09:30:00Z, so that this says the same thing twice. */
 	const int64_t when = INT64_C(1771061400000);
 
-	fluent_datetime_options options = fluent_datetime_options_default();
+	fluent_datetime_options options;
+	fluent_datetime_options_init(&options, sizeof options);
 	options.date_style = FLUENT_DATE_STYLE_LONG;
 
 	check(fluent_args_set_datetime_with(args, "when", when, &options),

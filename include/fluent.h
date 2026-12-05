@@ -63,6 +63,7 @@
 #ifndef FLUENT_H
 #define FLUENT_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -70,6 +71,26 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* -- ABI conventions ------------------------------------------------------ */
+
+/*
+ * Every enum in this header is the size of an `int`, which is what the
+ * library's side of each one is. C before C23 cannot say so, and a compiler is
+ * free to pick something narrower for an enum whose values all fit -- so each
+ * one is typed `: int` where the language allows it, and ends in a
+ * `_MAX_VALUE` member at INT_MAX that forces the width everywhere else. The
+ * sentinel is not a value to pass.
+ */
+#if defined(__cplusplus) && \
+	(__cplusplus >= 201103L || (defined(_MSC_VER) && _MSC_VER >= 1700))
+#define FLUENT_ENUM_TYPED : int
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#define FLUENT_ENUM_TYPED : int
+#else
+#define FLUENT_ENUM_TYPED
+#endif
+#define FLUENT_ENUM_MAX_VALUE INT_MAX
 
 /* -- version -------------------------------------------------------------- */
 
@@ -233,7 +254,7 @@ void fluent_categories_current(fluent_categories *out);
  * around it survives and the gap is obvious. They are collected only for
  * whoever wants to know -- a test, a `--lint` mode, a log.
  */
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	/* An entry in the resource did not parse and became junk. */
 	FLUENT_ERROR_PARSE = 0,
 	/* A message with this name was already in the bundle. */
@@ -257,7 +278,8 @@ typedef enum {
 	/* One call expanded more placeables than the budget allows. */
 	FLUENT_ERROR_TOO_MANY_PLACEABLES = 10,
 	/* A builtin was given something it cannot work with. */
-	FLUENT_ERROR_INVALID_ARGUMENT = 11
+	FLUENT_ERROR_INVALID_ARGUMENT = 11,
+	FLUENT_ERROR_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_error_kind;
 
 typedef struct fluent_errors fluent_errors;
@@ -304,17 +326,19 @@ char *fluent_errors_name(const fluent_errors *errors, size_t index);
 
 /* -- number formatting options -------------------------------------------- */
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_NUMBER_DECIMAL = 0,
 	FLUENT_NUMBER_PERCENT = 1,
-	FLUENT_NUMBER_CURRENCY = 2
+	FLUENT_NUMBER_CURRENCY = 2,
+	FLUENT_NUMBER_STYLE_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_number_style;
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_CURRENCY_SYMBOL = 0,
 	FLUENT_CURRENCY_NARROW_SYMBOL = 1,
 	FLUENT_CURRENCY_CODE = 2,
-	FLUENT_CURRENCY_NAME = 3
+	FLUENT_CURRENCY_NAME = 3,
+	FLUENT_CURRENCY_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_currency_display;
 
 /*
@@ -327,23 +351,32 @@ typedef enum {
  * a count or a rank is a fact about the data, and the application is the one
  * that knows it.
  */
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_PLURAL_CARDINAL = 0,
-	FLUENT_PLURAL_ORDINAL = 1
+	FLUENT_PLURAL_ORDINAL = 1,
+	FLUENT_PLURAL_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_plural_kind;
 
 /*
  * How a number should be written, layered over what its locale already says.
  *
- * **Initialize with `fluent_number_options_default()`**, never by zeroing:
- * "unset" is a negative digit count and grouping is on by default, so an
- * all-zero struct asks for something quite different from the defaults.
+ * **Initialize with `fluent_number_options_init`**, never by zeroing: "unset"
+ * is a negative digit count and grouping is on by default, so an all-zero
+ * struct asks for something quite different from the defaults.
+ *
+ * The struct may gain members in a later release, at the end, which is what
+ * `size` is for: it says which version of the struct the caller was compiled
+ * against, so that a newer library knows what not to read and an older one
+ * can refuse a member it has never heard of. `fluent_number_options_init`
+ * sets it.
  *
  * A digit count of -1 means unset, and the locale's own pattern decides. The
  * options a translator writes in `NUMBER()` are layered over these rather than
  * replacing them, so an amount handed in as a currency amount stays one.
  */
 typedef struct {
+	size_t size;
+
 	fluent_number_style style;
 
 	int16_t minimum_integer_digits;
@@ -377,57 +410,70 @@ typedef struct {
 	fluent_plural_kind plural_kind;
 } fluent_number_options;
 
-fluent_number_options fluent_number_options_default(void);
+/*
+ * Fill in the defaults, and `size`. Pass `sizeof *options`:
+ *
+ *     fluent_number_options options;
+ *     fluent_number_options_init(&options, sizeof options);
+ *     options.style = FLUENT_NUMBER_PERCENT;
+ */
+void fluent_number_options_init(fluent_number_options *options, size_t size);
 
 /* -- date formatting options ---------------------------------------------- */
 
 /* Every one of these is optional, and zero means "not asked for". */
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_DATE_STYLE_UNSET = 0,
 	FLUENT_DATE_STYLE_FULL = 1,
 	FLUENT_DATE_STYLE_LONG = 2,
 	FLUENT_DATE_STYLE_MEDIUM = 3,
-	FLUENT_DATE_STYLE_SHORT = 4
+	FLUENT_DATE_STYLE_SHORT = 4,
+	FLUENT_DATE_STYLE_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_date_style;
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_WIDTH_UNSET = 0,
 	FLUENT_WIDTH_NARROW = 1,
 	FLUENT_WIDTH_SHORT = 2,
-	FLUENT_WIDTH_LONG = 3
+	FLUENT_WIDTH_LONG = 3,
+	FLUENT_WIDTH_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_width;
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_NUMERIC_UNSET = 0,
 	FLUENT_NUMERIC_NUMERIC = 1,
-	FLUENT_NUMERIC_2_DIGIT = 2
+	FLUENT_NUMERIC_2_DIGIT = 2,
+	FLUENT_NUMERIC_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_numeric;
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_MONTH_UNSET = 0,
 	FLUENT_MONTH_NUMERIC = 1,
 	FLUENT_MONTH_2_DIGIT = 2,
 	FLUENT_MONTH_NARROW = 3,
 	FLUENT_MONTH_SHORT = 4,
-	FLUENT_MONTH_LONG = 5
+	FLUENT_MONTH_LONG = 5,
+	FLUENT_MONTH_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_month_width;
 
-typedef enum {
+typedef enum FLUENT_ENUM_TYPED {
 	FLUENT_ZONE_NAME_UNSET = 0,
 	FLUENT_ZONE_NAME_SHORT = 1,
 	FLUENT_ZONE_NAME_LONG = 2,
 	FLUENT_ZONE_NAME_SHORT_OFFSET = 3,
-	FLUENT_ZONE_NAME_LONG_OFFSET = 4
+	FLUENT_ZONE_NAME_LONG_OFFSET = 4,
+	FLUENT_ZONE_NAME_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
 } fluent_zone_name;
 
 /*
  * How a moment should be written.
  *
- * Zeroing this struct is safe and asks for nothing, which is what
- * `fluent_datetime_options_default()` returns -- with one exception, `hour12`,
- * which is a tri-state where -1 is "let the locale decide", so use the
- * function rather than `memset` and you need not remember that.
+ * **Initialize with `fluent_datetime_options_init`.** Zeroing would ask for
+ * nothing, which is nearly the default -- but `hour12` is a tri-state where -1
+ * is "let the locale decide", and `size` has to be set, so use the function
+ * and you need not remember either. `size` works as it does in
+ * `fluent_number_options`.
  *
  * `date_style` and `time_style` are whole presets. When either is set the
  * individual field options are ignored, which is what ECMA-402 specifies. When
@@ -436,6 +482,8 @@ typedef enum {
  * Dates are read in UTC; see the note at the top of this file.
  */
 typedef struct {
+	size_t size;
+
 	fluent_date_style date_style;
 	fluent_date_style time_style;
 
@@ -456,7 +504,8 @@ typedef struct {
 	fluent_zone_name time_zone_name;
 } fluent_datetime_options;
 
-fluent_datetime_options fluent_datetime_options_default(void);
+/* Fill in the defaults, and `size`. Pass `sizeof *options`. */
+void fluent_datetime_options_init(fluent_datetime_options *options, size_t size);
 
 /* -- arguments ------------------------------------------------------------ */
 
@@ -480,7 +529,12 @@ void fluent_args_free(fluent_args *args);
 void fluent_args_clear(fluent_args *args);
 size_t fluent_args_len(const fluent_args *args);
 
-/* Each of these returns false only if memory ran out. */
+/*
+ * Each of these returns false if memory ran out, and the two taking options
+ * also if the options were not initialized by the matching `_init` function
+ * -- a `size` smaller than any version of the struct -- or set a member this
+ * version of the library does not have.
+ */
 bool fluent_args_set_string(fluent_args *args, const char *name,
 			    const char *text, size_t text_len);
 bool fluent_args_set_number(fluent_args *args, const char *name, double value);
