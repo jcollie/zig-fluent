@@ -72,8 +72,9 @@ jobs:
       # and a GTK warning here is a finding rather than an artifact of running
       # headless. See the comment on the `smoke` target.
       #
-      # The Swift and Win32 examples cannot run here: these runners are Linux,
-      # which is what `.github/workflows/test.yaml` exists for.
+      # The SwiftUI and Win32 applications cannot run here: these runners are
+      # Linux, which is what `.github/workflows/test.yaml` exists for. The
+      # Swift wrapper can, and is tested in a step of its own below.
       - name: Build and run the GTK example
         run: nix develop -c make -C examples/gtk smoke
 
@@ -88,6 +89,15 @@ jobs:
       # two ways.
       - name: Build and run the GTK Blueprint example
         run: nix develop -c make -C examples/gtk-blueprint smoke
+
+      # The Swift wrapper, `FluentKit`, and its tests. The SwiftUI application
+      # beside it is macOS only, and the package leaves it out elsewhere; the
+      # wrapper is where the C API's ownership rules meet a language with its
+      # own, which is the part worth checking on every push rather than only
+      # on GitHub's macOS runner. The `swift` devshell is the default one and
+      # a Swift toolchain.
+      - name: Test the Swift wrapper
+        run: nix develop .#swift -c make -C examples/swift test
 
   # Published only from main, so that a branch build cannot replace the site
   # with a work in progress, and only after `test` has passed, so that it

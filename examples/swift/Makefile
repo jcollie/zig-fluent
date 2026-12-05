@@ -16,8 +16,9 @@
 #     make PREFIX=/usr/local   # against an installed copy instead
 #     make clean
 #
-# macOS only: SwiftUI is, and so is the CoreFoundation the library reads the
-# user's language from.
+# The application is macOS only, since SwiftUI is. The wrapper it is built on,
+# `FluentKit`, is not, and `make test` runs its tests on Linux as well; the
+# repository's devshell has a Swift toolchain for it as `nix develop .#swift`.
 
 SWIFT ?= swift
 PREFIX ?= ../../zig-out
@@ -41,13 +42,20 @@ ABSOLUTE_PREFIX := $(abspath $(PREFIX))
 #  * The archive is handed to the linker by path rather than as `-lfluent`,
 #    so that the static one is what gets linked even when a `libfluent.dylib`
 #    sits beside it.
-#  * CoreFoundation because an archive cannot carry its dependencies with it,
-#    and that is where `fluent_preferred_locales` reads `AppleLanguages`.
-#    `pkg-config --libs --static fluent` says the same thing.
+#  * What the archive needs underneath, because an archive cannot carry its
+#    dependencies with it: on macOS CoreFoundation, which is where
+#    `fluent_preferred_locales` reads `AppleLanguages`, and elsewhere the
+#    libm and pthreads Zig's standard library wants. `pkg-config --libs
+#    --static fluent` says the same thing.
 SWIFT_FLAGS := \
 	-Xcc -I$(ABSOLUTE_PREFIX)/include \
-	-Xlinker $(ABSOLUTE_PREFIX)/lib/libfluent.a \
-	-Xlinker -framework -Xlinker CoreFoundation
+	-Xlinker $(ABSOLUTE_PREFIX)/lib/libfluent.a
+
+ifeq ($(shell uname -s),Darwin)
+SWIFT_FLAGS += -Xlinker -framework -Xlinker CoreFoundation
+else
+SWIFT_FLAGS += -Xlinker -lm -Xlinker -lpthread
+endif
 
 STATIC_LIB := $(PREFIX)/lib/libfluent.a
 

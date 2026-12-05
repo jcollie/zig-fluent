@@ -563,7 +563,10 @@ at all. `examples/gtk-blueprint` additionally wants `blueprint-compiler` and
 the `glib-compile-resources` that comes with GLib; the devshell has both.
 
 `examples/swift` also carries a test suite, `Tests/FluentKitTests`, which is what
-asserts anything about the Swift wrapper without needing a window.
+asserts anything about the Swift wrapper, `FluentKit`, without needing a window.
+The application needs macOS, since it's SwiftUI, but the wrapper and its tests
+are plain Swift and Foundation, so `make -C examples/swift test` runs on Linux
+too. The devshell has a Swift toolchain for it as `nix develop .#swift`.
 
 ## Finding the user's language
 
@@ -943,9 +946,10 @@ side: every type's size, alignment, members and enum values, and every
 function's parameters, in both directions. That is what catches the hand-written
 header and the implementation drifting apart.
 
-The examples are built by CI rather than by `zig build test`, and no two of them
-can run on the same machine: the Linux runners build the plain C and the two GTK
-ones, and the macOS and Windows runners build the Swift and Win32 ones.
+The examples are built by CI rather than by `zig build test`, and no single
+machine can build all of them: the Linux runners build the plain C and the two
+GTK ones and run the Swift wrapper's tests, the macOS runner builds the SwiftUI
+application, and the Windows runner builds the Win32 one.
 
 Two things are projects of their own, in `conformance/` and `cldr/`, each with a
 manifest of its own. What they depend on is heavy — two monorepos and a spec

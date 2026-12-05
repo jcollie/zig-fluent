@@ -6,9 +6,8 @@
 //
 //  This is `examples/common/catalog.c` in Swift, and deliberately so: the two
 //  GUI examples written in C share that file, and reading this one beside it
-//  shows what changes when the language does and what does not. The
-//  negotiation is the same three passes, for the same reason -- it is the
-//  application's decision rather than the library's.
+//  shows what changes when the language does and what does not. Both hand the
+//  choice between translations to `fluent_negotiate`.
 //
 
 import Foundation
@@ -95,61 +94,25 @@ public final class Catalog {
 
 	// MARK: - Negotiation
 
-	/// Whether two canonical tags name the same language.
+	/// Every translation that serves the locales asked for, best first, and
+	/// the source locale last: the order to try them in when a message is
+	/// missing from the first.
 	///
-	/// A tag out of the library is canonical -- language lowercase, script
-	/// title case, region uppercase -- so the language is everything before
-	/// the first hyphen and a plain comparison is enough. No locale library
-	/// is needed for this, which is the point: what comes back is a string.
-	private static func language(of tag: String) -> Substring {
-		tag.prefix { $0 != "-" }
+	/// `fluent_negotiate` does the matching. Each requested locale is tried
+	/// in turn, so somebody who asks for `fr` before `en` gets French even
+	/// though an `en-US` translation exists and is a better match for
+	/// nothing they said; and for each, the same tag, then a broader one,
+	/// then what the tag most likely means, then another region of the same
+	/// language.
+	public func fallbacks(_ requested: [String]) -> [Int] {
+		Fluent.negotiate(requested, among: translations.map(\.tag), defaultIndex: 0)
 	}
 
-	/// The script subtag, or `nil` when the tag does not state one. A
-	/// four-letter subtag in that position is a script; a two-letter or
-	/// three-digit one is a region, and there is then no script.
-	private static func script(of tag: String) -> Substring? {
-		let parts = tag.split(separator: "-")
-		guard parts.count > 1, parts[1].count == 4 else { return nil }
-		return parts[1]
-	}
-
-	private static func matches(_ have: String, _ want: String, pass: Int) -> Bool {
-		guard language(of: have) == language(of: want) else { return false }
-		switch pass {
-		case 0:
-			return have == want
-		case 1:
-			guard let left = script(of: have), let right = script(of: want) else {
-				return true // unstated counts as agreeing
-			}
-			return left == right
-		default:
-			return true
-		}
-	}
-
-	/// The translation that best serves the locales asked for.
-	///
-	/// Each requested locale is tried in turn, and for each one the
-	/// translations are searched for the closest match: the same tag, then
-	/// the same language and script, then merely the same language. Asking
-	/// in that order matters -- somebody who asks for `fr` before `en`
-	/// should get French even though an `en-US` translation exists and is a
-	/// better match for nothing they said.
-	///
-	/// When nothing matches, the first entry: showing English is a better
-	/// outcome than showing message names.
+	/// The translation that best serves the locales asked for: the head of
+	/// `fallbacks`. When nothing matches, the first entry, since showing
+	/// English is a better outcome than showing message names.
 	public func negotiate(_ requested: [String]) -> Int {
-		for want in requested {
-			for pass in 0..<3 {
-				for (index, translation) in translations.enumerated()
-				where Self.matches(translation.tag, want, pass: pass) {
-					return index
-				}
-			}
-		}
-		return 0
+		fallbacks(requested).first ?? 0
 	}
 
 	/// The same, for what the system says the user wants -- or for a

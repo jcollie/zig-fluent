@@ -43,8 +43,7 @@ final class CatalogTests: XCTestCase {
 		XCTAssertEqual(catalog.translations.count, Catalog.shipped.count)
 	}
 
-	/// Tags come back canonicalized, which is what lets the negotiation below
-	/// compare them as ordinary strings.
+	/// Tags come back canonicalized: `en-us` in is `en-US` out.
 	func testTagsAreCanonical() throws {
 		let catalog = try makeCatalog()
 		XCTAssertEqual(catalog.translations.map(\.tag),
@@ -88,6 +87,33 @@ final class CatalogTests: XCTestCase {
 	func testUnknownLanguageFallsBackToTheSource() throws {
 		let catalog = try makeCatalog()
 		XCTAssertEqual(catalog.translations[catalog.negotiate(["cy"])].tag, "en-US")
+	}
+
+	/// The whole chain, for falling back message by message: what was asked
+	/// for in the order it was asked for, and the source locale last.
+	func testFallbacksEndWithTheSource() throws {
+		let catalog = try makeCatalog()
+		let chain = catalog.fallbacks(["fi", "de-AT"]).map { catalog.translations[$0].tag }
+		XCTAssertEqual(chain, ["fi", "de", "en-US"])
+	}
+
+	/// What a tag most likely means, from CLDR: `ko` is Korea's Korean,
+	/// and `zh-Hant` is Taiwan's Traditional Chinese -- while plain `zh` is
+	/// Simplified, so it is never offered for `zh-TW`.
+	func testLikelySubtagsAndScripts() {
+		XCTAssertEqual(Fluent.negotiate(["ko"], among: ["en-US", "ko-KR"]), [1])
+		XCTAssertEqual(Fluent.negotiate(["zh-Hant"], among: ["zh-CN", "zh-TW"]), [1])
+		XCTAssertEqual(Fluent.negotiate(["zh-TW"], among: ["zh"]), [])
+		XCTAssertEqual(Fluent.negotiate(["sr-Latn"], among: ["sr", "sr-Latn"]), [1])
+	}
+
+	/// The edges: nothing asked for, nothing shipped, and a tag that is not
+	/// a tag at all.
+	func testNegotiationEdges() {
+		XCTAssertEqual(Fluent.negotiate([], among: ["en-US", "fi"], defaultIndex: 0), [0])
+		XCTAssertEqual(Fluent.negotiate(["fi"], among: []), [])
+		XCTAssertEqual(Fluent.negotiate(["fi"], among: ["not a tag", "fi"]), [1])
+		XCTAssertEqual(Fluent.negotiate(["not a tag"], among: ["fi"], defaultIndex: 0), [0])
 	}
 
 	/// The system's answer is a list of tags, whatever the platform read it
@@ -250,5 +276,86 @@ final class CatalogTests: XCTestCase {
 	/// A tag that is not one is refused rather than accepted quietly.
 	func testABadLocaleIsRefused() {
 		XCTAssertNil(FluentBundle(locale: "not a language tag"))
+	}
+
+	// MARK: - Formatting options
+
+	private func plainBundle(_ source: String) throws -> FluentBundle {
+		let bundle = try XCTUnwrap(FluentBundle(locale: "en-US"))
+		bundle.setUsesIsolating(false)
+		bundle.add(resource: Data(source.utf8))
+		return bundle
+	}
+
+	/// Which of a currency's names applies is the locale's question, so the
+	/// caller resolves it and passes it as `currencyText`; the strings are
+	/// copied in, and the struct is gone by the time the message is formatted.
+	func testACurrencyAmount() throws {
+		let bundle = try plainBundle("total = You paid { $amount }.")
+		let args = try XCTUnwrap(FluentArgs())
+
+		var options = NumberOptions()
+		options.style = .currency
+		options.currency = "EUR"
+		options.currencyText = "€"
+		XCTAssertTrue(args.set("amount", to: 12.5, options: options))
+		XCTAssertEqual(bundle.format("total", args: args), "You paid €12.50.")
+	}
+
+	/// Digit counts and grouping, and a count beyond what the library takes,
+	/// which is ignored rather than trapping.
+	func testDigitsAndGrouping() throws {
+		let bundle = try plainBundle("n = { $n }")
+		let args = try XCTUnwrap(FluentArgs())
+
+		var options = NumberOptions()
+		options.maximumFractionDigits = 1
+		options.usesGrouping = false
+		args.set("n", to: 12345.678, options: options)
+		XCTAssertEqual(bundle.format("n", args: args), "12345.7")
+
+		options.maximumFractionDigits = 9999
+		XCTAssertTrue(args.set("n", to: 3.14159, options: options))
+		XCTAssertEqual(bundle.format("n", args: args)?.hasPrefix("3.14"), true)
+	}
+
+	/// An ordinal selects on the rank rather than the count: 2 is `two`,
+	/// which English counting never uses.
+	func testAnOrdinal() throws {
+		let bundle = try plainBundle("""
+			place = { $n ->
+			    [one] { $n }st
+			    [two] { $n }nd
+			    [few] { $n }rd
+			   *[other] { $n }th
+			}
+			""")
+		let args = try XCTUnwrap(FluentArgs())
+		var options = NumberOptions()
+		options.pluralKind = .ordinal
+		for (n, expected) in [(1.0, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (22, "22nd")] {
+			args.set("n", to: n, options: options)
+			XCTAssertEqual(bundle.format("place", args: args), expected)
+		}
+	}
+
+	/// 2026-02-14T09:30:00Z, as a preset and field by field. Dates are read
+	/// in UTC through the C API.
+	func testDateOptions() throws {
+		let bundle = try plainBundle("stamp = { $when }")
+		let args = try XCTUnwrap(FluentArgs())
+		let when = Date(timeIntervalSince1970: 1_771_061_400)
+
+		var long = DateTimeOptions()
+		long.dateStyle = .long
+		args.set("when", to: when, options: long)
+		XCTAssertEqual(bundle.format("stamp", args: args), "February 14, 2026")
+
+		var clock = DateTimeOptions()
+		clock.hour = .numeric
+		clock.minute = .twoDigit
+		clock.hour12 = false
+		args.set("when", to: when, options: clock)
+		XCTAssertEqual(bundle.format("stamp", args: args), "09:30")
 	}
 }

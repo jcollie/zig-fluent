@@ -75,6 +75,236 @@ public enum Fluent {
 		}
 		return tags.prefix(found).map(\.string)
 	}
+
+	/// Which of the `available` locales serve the `requested` ones, as
+	/// indices into `available`, best first: a fallback chain, to format with
+	/// the first and ask the next when a message is missing.
+	///
+	/// The matching is the library's -- the same tag, then a broader one in
+	/// the same script, then what CLDR's likely subtags say a tag means
+	/// (`ko` is `ko-KR`), then another region of the same language and
+	/// script -- and a different script never matches. `defaultIndex`, the
+	/// language the application is written in, ends the chain if nothing has
+	/// put it there already. A tag that does not parse never matches.
+	public static func negotiate(
+		_ requested: [String], among available: [String], defaultIndex: Int? = nil
+	) -> [Int] {
+		guard !available.isEmpty else { return [] }
+
+		// Never an empty buffer, whose base address is null: the library's
+		// side takes these as pointers that are never null, and only the
+		// length says there is nothing behind one.
+		let wanted = requested.isEmpty ? [fluent_tag()] : requested.map(tag)
+		let have = available.map(tag)
+		var order = [Int](repeating: 0, count: available.count)
+
+		// `FLUENT_NO_DEFAULT` is `(size_t)-1`, a cast Swift does not import
+		// as a constant; `size_t` is `Int` here, so it is -1.
+		let found = wanted.withUnsafeBufferPointer { wanted in
+			have.withUnsafeBufferPointer { have in
+				order.withUnsafeMutableBufferPointer { order in
+					fluent_negotiate(
+						wanted.baseAddress, requested.count,
+						have.baseAddress, have.count,
+						defaultIndex ?? -1,
+						order.baseAddress, order.count)
+				}
+			}
+		}
+		return Array(order.prefix(found))
+	}
+
+	/// A tag as the C API holds it, or an empty one -- which matches
+	/// nothing -- when `text` is not a language tag.
+	private static func tag(_ text: String) -> fluent_tag {
+		var tag = fluent_tag()
+		_ = text.withCString { fluent_tag_parse($0, &tag) }
+		return tag
+	}
+}
+
+// MARK: - Formatting options
+
+/// How a number should be written, layered over what its locale says.
+///
+/// Every option starts unset, so the locale decides, and an application sets
+/// only what it cares about. Digit counts are clamped to what the library
+/// takes; one it cannot honor is ignored rather than refused.
+public struct NumberOptions {
+	public enum Style { case decimal, percent, currency }
+	public enum CurrencyDisplay { case symbol, narrowSymbol, code, name }
+	/// Whether a select expression counts the number or ranks it: `[one]`
+	/// means "1 file" counted, and "1st" ranked.
+	public enum PluralKind { case cardinal, ordinal }
+
+	public var style: Style = .decimal
+	public var minimumIntegerDigits: Int?
+	public var minimumFractionDigits: Int?
+	public var maximumFractionDigits: Int?
+	public var minimumSignificantDigits: Int?
+	public var maximumSignificantDigits: Int?
+	public var usesGrouping = true
+	/// The ISO 4217 code, such as "EUR". Required for the currency style.
+	public var currency: String?
+	public var currencyDisplay: CurrencyDisplay = .symbol
+	/// What to write where the pattern puts the currency, such as "€":
+	/// which of a currency's names applies is the locale's question, so the
+	/// caller answers it.
+	public var currencyText: String?
+	/// How many fraction digits the currency normally takes; two when unset.
+	public var currencyDigits: Int?
+	public var pluralKind: PluralKind = .cardinal
+
+	public init() {}
+
+	/// Call `body` with these options as the C API's struct, alive for the
+	/// duration of the call and no longer -- which is all the library needs,
+	/// since it copies the two strings.
+	func withCOptions<R>(_ body: (UnsafePointer<fluent_number_options>) -> R) -> R {
+		// Allocated rather than a local, and by stride: Swift's `size` for
+		// an imported struct leaves out the tail padding C's `sizeof`
+		// counts, and the library writes `sizeof` bytes.
+		let options = UnsafeMutablePointer<fluent_number_options>.allocate(capacity: 1)
+		defer { options.deallocate() }
+		fluent_number_options_init(options, MemoryLayout<fluent_number_options>.stride)
+
+		options.pointee.style = switch style {
+		case .decimal: FLUENT_NUMBER_DECIMAL
+		case .percent: FLUENT_NUMBER_PERCENT
+		case .currency: FLUENT_NUMBER_CURRENCY
+		}
+		options.pointee.minimum_integer_digits = digits(minimumIntegerDigits)
+		options.pointee.minimum_fraction_digits = digits(minimumFractionDigits)
+		options.pointee.maximum_fraction_digits = digits(maximumFractionDigits)
+		options.pointee.minimum_significant_digits = digits(minimumSignificantDigits)
+		options.pointee.maximum_significant_digits = digits(maximumSignificantDigits)
+		options.pointee.use_grouping = usesGrouping
+		options.pointee.currency_display = switch currencyDisplay {
+		case .symbol: FLUENT_CURRENCY_SYMBOL
+		case .narrowSymbol: FLUENT_CURRENCY_NARROW_SYMBOL
+		case .code: FLUENT_CURRENCY_CODE
+		case .name: FLUENT_CURRENCY_NAME
+		}
+		options.pointee.currency_digits = digits(currencyDigits)
+		options.pointee.plural_kind = pluralKind == .ordinal ? FLUENT_PLURAL_ORDINAL : FLUENT_PLURAL_CARDINAL
+
+		return withOptionalCString(currency) { code in
+			withOptionalCString(currencyText) { text in
+				options.pointee.currency = code
+				options.pointee.currency_text = text
+				return body(options)
+			}
+		}
+	}
+}
+
+/// How a moment should be written. Every option starts unset; nothing at all
+/// set writes year, month and day.
+///
+/// `dateStyle` and `timeStyle` are whole presets, and when either is set the
+/// individual fields are ignored, as ECMA-402 specifies.
+public struct DateTimeOptions {
+	public enum Style { case full, long, medium, short }
+	public enum Width { case narrow, short, long }
+	public enum Numeric { case numeric, twoDigit }
+	public enum MonthWidth { case numeric, twoDigit, narrow, short, long }
+	public enum ZoneName { case short, long, shortOffset, longOffset }
+
+	public var dateStyle: Style?
+	public var timeStyle: Style?
+	public var weekday: Width?
+	public var era: Width?
+	public var year: Numeric?
+	public var month: MonthWidth?
+	public var day: Numeric?
+	public var hour: Numeric?
+	public var minute: Numeric?
+	public var second: Numeric?
+	public var fractionalSecondDigits: Int?
+	public var dayPeriod: Width?
+	/// `true` for a twelve-hour clock, `false` for twenty-four, `nil` to let
+	/// the locale choose.
+	public var hour12: Bool?
+	public var timeZoneName: ZoneName?
+
+	public init() {}
+
+	func withCOptions<R>(_ body: (UnsafePointer<fluent_datetime_options>) -> R) -> R {
+		let options = UnsafeMutablePointer<fluent_datetime_options>.allocate(capacity: 1)
+		defer { options.deallocate() }
+		fluent_datetime_options_init(options, MemoryLayout<fluent_datetime_options>.stride)
+
+		func style(_ value: Style?) -> fluent_date_style {
+			switch value {
+			case nil: FLUENT_DATE_STYLE_UNSET
+			case .full: FLUENT_DATE_STYLE_FULL
+			case .long: FLUENT_DATE_STYLE_LONG
+			case .medium: FLUENT_DATE_STYLE_MEDIUM
+			case .short: FLUENT_DATE_STYLE_SHORT
+			}
+		}
+		func width(_ value: Width?) -> fluent_width {
+			switch value {
+			case nil: FLUENT_WIDTH_UNSET
+			case .narrow: FLUENT_WIDTH_NARROW
+			case .short: FLUENT_WIDTH_SHORT
+			case .long: FLUENT_WIDTH_LONG
+			}
+		}
+		func numeric(_ value: Numeric?) -> fluent_numeric {
+			switch value {
+			case nil: FLUENT_NUMERIC_UNSET
+			case .numeric: FLUENT_NUMERIC_NUMERIC
+			case .twoDigit: FLUENT_NUMERIC_2_DIGIT
+			}
+		}
+
+		options.pointee.date_style = style(dateStyle)
+		options.pointee.time_style = style(timeStyle)
+		options.pointee.weekday = width(weekday)
+		options.pointee.era = width(era)
+		options.pointee.year = numeric(year)
+		options.pointee.month = switch month {
+		case nil: FLUENT_MONTH_UNSET
+		case .numeric: FLUENT_MONTH_NUMERIC
+		case .twoDigit: FLUENT_MONTH_2_DIGIT
+		case .narrow: FLUENT_MONTH_NARROW
+		case .short: FLUENT_MONTH_SHORT
+		case .long: FLUENT_MONTH_LONG
+		}
+		options.pointee.day = numeric(day)
+		options.pointee.hour = numeric(hour)
+		options.pointee.minute = numeric(minute)
+		options.pointee.second = numeric(second)
+		options.pointee.fractional_second_digits = digits(fractionalSecondDigits)
+		options.pointee.day_period = width(dayPeriod)
+		options.pointee.hour12 = switch hour12 {
+		case nil: -1
+		case false?: 0
+		case true?: 1
+		}
+		options.pointee.time_zone_name = switch timeZoneName {
+		case nil: FLUENT_ZONE_NAME_UNSET
+		case .short: FLUENT_ZONE_NAME_SHORT
+		case .long: FLUENT_ZONE_NAME_LONG
+		case .shortOffset: FLUENT_ZONE_NAME_SHORT_OFFSET
+		case .longOffset: FLUENT_ZONE_NAME_LONG_OFFSET
+		}
+		return body(options)
+	}
+}
+
+/// A digit count as the C API takes one: -1 for unset, and anything else
+/// clamped into an `int16_t`. The library ignores what it cannot honor.
+private func digits(_ value: Int?) -> Int16 {
+	guard let value, value >= 0 else { return -1 }
+	return Int16(clamping: value)
+}
+
+/// `body` with `text` as a C string, or with `nil` when there is none.
+private func withOptionalCString<R>(_ text: String?, _ body: (UnsafePointer<CChar>?) -> R) -> R {
+	guard let text else { return body(nil) }
+	return text.withCString { body($0) }
 }
 
 // MARK: - Arguments
@@ -125,14 +355,37 @@ public final class FluentArgs {
 		set(name, to: Double(value))
 	}
 
+	/// A number written the way `options` asks, which a translation's own
+	/// `NUMBER()` options are layered over: an amount handed in as a
+	/// currency stays one.
+	@discardableResult
+	public func set(_ name: String, to value: Double, options: NumberOptions) -> Bool {
+		name.withCString { name in
+			options.withCOptions { fluent_args_set_number_with(handle, name, value, $0) }
+		}
+	}
+
 	/// A moment. The C API takes milliseconds since 1970, which is what a
 	/// `Date` is once it has been asked the right question.
 	@discardableResult
 	public func set(_ name: String, to moment: Date) -> Bool {
-		let epochMilliseconds = Int64((moment.timeIntervalSince1970 * 1000).rounded())
-		return name.withCString {
-			fluent_args_set_datetime(handle, $0, epochMilliseconds)
+		name.withCString {
+			fluent_args_set_datetime(handle, $0, Self.epochMilliseconds(moment))
 		}
+	}
+
+	/// A moment written the way `options` asks.
+	@discardableResult
+	public func set(_ name: String, to moment: Date, options: DateTimeOptions) -> Bool {
+		name.withCString { name in
+			options.withCOptions {
+				fluent_args_set_datetime_with(handle, name, Self.epochMilliseconds(moment), $0)
+			}
+		}
+	}
+
+	private static func epochMilliseconds(_ moment: Date) -> Int64 {
+		Int64((moment.timeIntervalSince1970 * 1000).rounded())
 	}
 }
 
