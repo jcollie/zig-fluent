@@ -102,13 +102,18 @@ fn loadOne(arena: Allocator, gpa: Allocator, io: Io, path: []const u8, stderr: *
     while (walker.next(io) catch |err| return fail(stderr, path, err)) |entry| {
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.basename, ".ftl")) continue;
-        try names.append(arena, try arena.dupe(u8, entry.path));
+        // Always `/` inside, whatever the platform walked with, so that two
+        // directories pair by the same key and the output does not depend on
+        // where it was produced.
+        const name = try arena.dupe(u8, entry.path);
+        std.mem.replaceScalar(u8, name, '\\', '/');
+        try names.append(arena, name);
     }
     std.mem.sort([]const u8, names.items, {}, lessThan);
 
     const files = try arena.alloc(File, names.items.len);
     for (names.items, files) |name, *file| {
-        const shown = try std.fs.path.join(arena, &.{ path, name });
+        const shown = try join(arena, path, name);
         file.* = .{
             .path = shown,
             .relative = name,
@@ -116,6 +121,30 @@ fn loadOne(arena: Allocator, gpa: Allocator, io: Io, path: []const u8, stderr: *
         };
     }
     return .{ .path = path, .directory = true, .files = files };
+}
+
+/// `directory` and a `/`-separated `relative` path inside it, as one path to
+/// print.
+///
+/// The separator is whichever the user wrote `directory` with: `/` unless it
+/// has a `\\` in it. Windows accepts either, and someone who typed
+/// `locales/fi` should not be shown `locales/fi\\main.ftl`, which is what
+/// joining with the platform's separator produces there.
+pub fn join(arena: Allocator, directory: []const u8, relative: []const u8) Allocator.Error![]const u8 {
+    const separator: u8 = if (std.mem.indexOfScalar(u8, directory, '\\') != null) '\\' else '/';
+    const trimmed = std.mem.trimEnd(u8, directory, "/\\");
+    const result = try std.fmt.allocPrint(arena, "{s}{c}{s}", .{ trimmed, separator, relative });
+    if (separator == '\\') std.mem.replaceScalar(u8, result[trimmed.len + 1 ..], '/', '\\');
+    return result;
+}
+
+test join {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("locales/fi/main.ftl", try join(a, "locales/fi", "main.ftl"));
+    try std.testing.expectEqualStrings("locales/fi/sub/x.ftl", try join(a, "locales/fi/", "sub/x.ftl"));
+    try std.testing.expectEqualStrings("locales\\fi\\sub\\x.ftl", try join(a, "locales\\fi", "sub/x.ftl"));
 }
 
 fn lessThan(_: void, a: []const u8, b: []const u8) bool {

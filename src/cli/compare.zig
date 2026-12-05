@@ -81,7 +81,7 @@ pub fn run(report: *Report, gpa: Allocator, reference: load.Set, translation: lo
     const translation_dir = translation.inputs[0];
     for (reference.inputs[0].files) |*file| {
         const partner = find(translation_dir.files, file.relative) orelse {
-            const path = try std.fs.path.join(arena, &.{ translation_dir.path, file.relative });
+            const path = try load.join(arena, translation_dir.path, file.relative);
             const there = try report.note(.{ .path = file.path }, "the reference has it here", .{});
             try report.add(.{ .path = path }, .{ .check = .@"missing-file" }, &.{there}, "file is missing", .{});
             const alone = try Bundle.build(arena, &.{file}, null);
