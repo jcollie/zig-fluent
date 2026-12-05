@@ -660,6 +660,15 @@ exception is a modifier naming a *script* — `sr_RS@latin` is Serbian written i
 Latin rather than Cyrillic, a different locale that formats differently — which
 becomes the script subtag it means.
 
+`fluent.posix.formatName` goes the other way, for handing a language to
+something that reads `LANGUAGE` or `LANG`, such as a child process or gettext.
+A POSIX name has nowhere to put a script, so a script is turned into what glibc
+understands. A script with no region gets the region it most likely means
+(`zh-Hans` becomes `zh_CN`, `zh-Hant` becomes `zh_TW`). A script that's usual
+for its region is dropped (`zh-Hant-HK` becomes `zh_HK`). Any other script
+becomes a modifier (`sr-Latn` becomes `sr_RS@latin`). `fromName` reads each of
+them back as the same locale.
+
 Dropping the codeset has one consequence worth stating: **this library emits
 UTF-8 and nothing else.** A user with `LANG=de_DE.ISO-8859-1` gets correct
 German in UTF-8, and converting it is the caller's business.

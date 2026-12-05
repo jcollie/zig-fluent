@@ -394,6 +394,81 @@ test fromName {
     try std.testing.expectEqual(@as(?Locale, null), fromName("not a locale"));
 }
 
+/// Write `locale` as a POSIX locale name, `language[_TERRITORY][@modifier]`,
+/// with no codeset: the inverse of `fromName`, for handing a language to
+/// something that reads `LANGUAGE` or `LANG` -- gettext, glibc, a child
+/// process. Append `.UTF-8` for a full `LANG`.
+///
+/// A POSIX name has no place for a script, so one is carried the ways
+/// glibc understands:
+///
+///  - A script with no region is given the region it most likely means,
+///    from CLDR's likely subtags: `zh-Hans` is `zh_CN`, `zh-Hant` is
+///    `zh_TW`. That region then carries the script.
+///  - A script that is the usual one for that language and region is
+///    dropped: `zh-Hant-HK` is `zh_HK`, `zh-Hans-SG` is `zh_SG`.
+///  - Any other script becomes the modifier `fromName` reads back:
+///    `sr-Latn` is `sr_RS@latin`, `uz-Cyrl` is `uz_UZ@cyrillic`. A script
+///    glibc has no modifier for is dropped, since nothing else could say it.
+///
+/// So `fromName` of what this writes is `locale` again, once both are
+/// maximized. A locale with no script is written as it stands: `de` is `de`,
+/// `pt-BR` is `pt_BR`.
+pub fn formatName(locale: Locale, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.writeAll(locale.language());
+
+    const script = locale.script();
+    const region = locale.region() orelse if (script != null) locale.maximize().region() else null;
+    if (region) |r| try w.print("_{s}", .{r});
+
+    const wanted = script orelse return;
+    // The script this language is written in here when nobody says otherwise.
+    var plain: [Locale.max_tag_len]u8 = undefined;
+    var plain_writer = std.Io.Writer.fixed(&plain);
+    plain_writer.writeAll(locale.language()) catch unreachable;
+    if (region) |r| plain_writer.print("-{s}", .{r}) catch unreachable;
+    const usual = if (Locale.parse(plain_writer.buffered())) |bare| bare.maximize().script() else |_| null;
+    if (usual) |u| if (std.mem.eql(u8, u, wanted)) return;
+
+    if (modifierForScript(wanted)) |modifier| try w.print("@{s}", .{modifier});
+}
+
+test formatName {
+    const cases = [_]struct { tag: []const u8, name: []const u8 }{
+        .{ .tag = "en-US", .name = "en_US" },
+        .{ .tag = "de", .name = "de" },
+        .{ .tag = "pt-BR", .name = "pt_BR" },
+        // A script alone finds its region, which then says it.
+        .{ .tag = "zh-Hans", .name = "zh_CN" },
+        .{ .tag = "zh-Hant", .name = "zh_TW" },
+        // The usual script for the region goes without saying...
+        .{ .tag = "zh-Hans-SG", .name = "zh_SG" },
+        .{ .tag = "zh-Hant-HK", .name = "zh_HK" },
+        .{ .tag = "zh-Hant-MO", .name = "zh_MO" },
+        .{ .tag = "sr-Cyrl-RS", .name = "sr_RS" },
+        // ...and an unusual one is the modifier glibc knows it by.
+        .{ .tag = "sr-Latn", .name = "sr_RS@latin" },
+        .{ .tag = "sr-Latn-RS", .name = "sr_RS@latin" },
+        .{ .tag = "uz-Cyrl", .name = "uz_UZ@cyrillic" },
+        // "Usual" is CLDR's word, which is not always glibc's: CLDR writes
+        // Sindhi in India in Devanagari, glibc's `sd_IN` is the Arabic one.
+        // CLDR wins here, since it is what `fromName` reads the name back by.
+        .{ .tag = "sd-Deva-IN", .name = "sd_IN" },
+        .{ .tag = "sd-Arab-IN", .name = "sd_IN@arabic" },
+    };
+    for (cases) |case| {
+        const locale = try Locale.parse(case.tag);
+        var buffer: [32]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        try formatName(locale, &w);
+        try std.testing.expectEqualStrings(case.name, w.buffered());
+
+        // And back again: the same locale, once both are filled in.
+        const back = fromName(w.buffered()).?;
+        try std.testing.expectEqualStrings(locale.maximize().tag(), back.maximize().tag());
+    }
+}
+
 /// Whether a POSIX locale name means "do not localize".
 ///
 /// `C` and `POSIX` are one locale under two names, and both mean the user
@@ -432,6 +507,21 @@ fn scriptForModifier(modifier: []const u8) ?[]const u8 {
     };
     inline for (known) |pair| {
         if (std.ascii.eqlIgnoreCase(modifier, pair[0])) return pair[1];
+    }
+    return null;
+}
+
+/// The glibc modifier for a script subtag, if there is one: the inverse of
+/// `scriptForModifier`.
+fn modifierForScript(script: []const u8) ?[]const u8 {
+    const known = .{
+        .{ "Latn", "latin" },
+        .{ "Cyrl", "cyrillic" },
+        .{ "Deva", "devanagari" },
+        .{ "Arab", "arabic" },
+    };
+    inline for (known) |pair| {
+        if (std.mem.eql(u8, script, pair[0])) return pair[1];
     }
     return null;
 }
