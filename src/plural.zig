@@ -153,7 +153,8 @@ pub const Operands = struct {
     f: u64 = 0,
     /// Those digits as an integer, without trailing zeros.
     t: u64 = 0,
-    /// Compact decimal exponent; always zero here.
+    /// Compact decimal exponent, from a `c` or `e` suffix as in `1.2c6`;
+    /// zero for a plain decimal.
     e: u32 = 0,
 
     /// Derive the operands from a plain decimal string such as `"-1.230"`.

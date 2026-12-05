@@ -148,9 +148,12 @@ pub const Stream = struct {
         try testing.expectEqual(@as(?u8, ' '), stream.currentChar());
     }
 
-    /// Advance the cursor one character, abandoning any lookahead.
+    /// Advance the cursor one character, abandoning any lookahead, and return
+    /// the byte now under it, or null at the end.
     ///
-    /// A CRLF counts as the one character it reads as.
+    /// A CRLF counts as the one character it reads as when stepping over it.
+    /// The byte returned is raw, though: unlike `currentChar`, the `\r` of a
+    /// CRLF comes back as `\r`.
     pub fn next(self: *Stream) ?u8 {
         self.peek_offset = 0;
         if (self.index < self.source.len and
@@ -174,7 +177,9 @@ pub const Stream = struct {
         try testing.expectEqual(@as(?u8, 'b'), stream.currentChar());
     }
 
-    /// Advance the lookahead one character and return what is then under it.
+    /// Advance the lookahead one character and return the byte then under it,
+    /// or null at the end. Steps over a CRLF as one character, but returns the
+    /// raw byte: unlike `currentPeek`, the `\r` of a CRLF comes back as `\r`.
     pub fn peek(self: *Stream) ?u8 {
         const at = self.index + self.peek_offset;
         if (at < self.source.len and
@@ -251,7 +256,9 @@ pub const Stream = struct {
         try testing.expectEqual(@as(?u8, 'x'), stream.currentChar());
     }
 
-    /// Look past a run of blank lines, and return the newlines in it.
+    /// Look past a run of blank lines, appending a `\n` to `buffer` for each
+    /// one. `buffer` is the caller's and grows with `gpa`, so this fails only
+    /// with `OutOfMemory`.
     ///
     /// Stops with the lookahead at the start of the first line that has
     /// something on it, not after that line's indentation, because whoever
@@ -523,7 +530,9 @@ pub const Stream = struct {
         try testing.expect(!(Stream.init("# comment")).isIdentifierStart());
     }
 
-    /// Whether a number begins here, counting a leading minus sign.
+    /// Whether a number begins at the cursor, counting a leading minus sign.
+    /// Expects no lookahead pending, and leaves none: the lookahead is reset
+    /// to the cursor.
     pub fn isNumberStart(self: *Stream) bool {
         const ch = if (self.currentChar() == '-') self.peek() else self.currentChar();
         defer self.resetPeek(0);
@@ -615,25 +624,26 @@ pub const Stream = struct {
     /// Whether the next line is a comment of the given depth.
     ///
     /// `level` is the number of `#` beyond the first, so 0 is `#`, 1 is `##`
-    /// and 2 is `###`; null means any depth will do. The depth has to match
-    /// exactly, because `##` below a `#` starts a new comment rather than
-    /// continuing the one above.
-    pub fn isNextLineComment(self: *Stream, level: ?u8) bool {
+    /// and 2 is `###`. The depth has to match exactly, because `##` below a
+    /// `#` starts a new comment rather than continuing the one above. Expects
+    /// the cursor on the newline that ends the current line, and leaves the
+    /// lookahead reset.
+    pub fn isNextLineComment(self: *Stream, level: u8) bool {
         if (self.currentChar() != '\n') return false;
         defer self.resetPeek(0);
 
         var i: u8 = 0;
-        while (if (level) |l| i <= l else i < 3) {
-            if (self.peek() != '#') {
-                if (level) |l| if (i <= l) return false;
-                break;
-            }
-            i += 1;
+        while (i <= level) : (i += 1) {
+            if (self.peek() != '#') return false;
         }
 
         // What follows the `#`s has to be a space or the end of the line;
-        // `#comment` with no space is not a comment.
-        const ch = self.peek();
+        // `#comment` with no space is not a comment. Read through
+        // `currentPeek`, which sees a CRLF as the newline it is: `peek`'s raw
+        // byte would be its `\r`, and a bare `#` line in a CRLF file would end
+        // the comment it belongs to.
+        _ = self.peek();
+        const ch = self.currentPeek();
         return ch == ' ' or ch == '\n' or ch == eof;
     }
 
@@ -650,6 +660,12 @@ pub const Stream = struct {
         // `#comment` with no space is not a comment line at all.
         var tight = Stream.init("\n#tight");
         try testing.expect(!tight.isNextLineComment(0));
+
+        // A bare `#` continues the comment, whatever the line endings.
+        var bare = Stream.init("\n#\nnext");
+        try testing.expect(bare.isNextLineComment(0));
+        var crlf = Stream.init("\r\n#\r\nnext");
+        try testing.expect(crlf.isNextLineComment(0));
     }
 
     /// Whether a variant begins under the lookahead, `*` and all.
@@ -688,10 +704,12 @@ pub const Stream = struct {
     /// translator who breaks one message does not lose the rest of the file.
     ///
     /// The rewind at the top matters: the parser usually fails part-way
-    /// through a line, and without rewinding to the start of that line the
-    /// junk would begin in the middle of it. It only rewinds when the newline
-    /// it finds is after the point the entry began, since otherwise it would
-    /// land back inside the entry it is trying to get past and loop.
+    /// through a line, and the scan starts again from the newline before it,
+    /// so that the failing line is itself considered as the start of the next
+    /// entry -- otherwise a broken entry would swallow a good one that begins
+    /// on the line where the parser noticed. It only rewinds when that newline
+    /// is after the point the entry began, since otherwise it would land back
+    /// inside the entry it is trying to get past and loop.
     pub fn skipToNextEntryStart(self: *Stream, junk_start: usize) void {
         if (std.mem.lastIndexOfScalar(u8, self.source[0..@min(self.index, self.source.len)], '\n')) |last_newline| {
             if (junk_start < last_newline) self.index = last_newline;
@@ -709,12 +727,17 @@ pub const Stream = struct {
 
     test skipToNextEntryStart {
         var stream = Stream.init("broken = { $x\nnext = fine\n");
-        stream.index = 13; // where the parser gave up, part-way through the line
+        stream.index = 13; // the newline where the parser gave up
         stream.skipToNextEntryStart(0);
-
-        // It rewinds to the start of the broken line, so the junk begins where the
-        // entry did rather than in the middle of it, and stops at the next thing
-        // that could start an entry.
+        // It stops at the next thing that could start an entry.
         try testing.expectEqualStrings("broken = { $x\n", stream.source[0..stream.index]);
+
+        // Here the parser noticed only on the line after the brace was left
+        // open, which is itself an entry. The rewind takes the scan back to
+        // the newline before it, so that line is not swallowed into the junk.
+        var late = Stream.init("m =\n    { $x\nnext = y\n");
+        late.index = 16; // part-way through `next = y`
+        late.skipToNextEntryStart(0);
+        try testing.expectEqualStrings("next = y\n", late.source[late.index..]);
     }
 };

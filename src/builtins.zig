@@ -40,7 +40,10 @@ const Call = bundle_mod.Call;
 const Value = value_mod.Value;
 const Args = value_mod.Args;
 
-/// Register the builtins on a new bundle.
+/// Register `NUMBER` and `DATETIME` on `bundle`, replacing any function
+/// already registered under either name. `Bundle.init` calls this, so a
+/// bundle has them from the start; calling it again puts back the originals
+/// after an application replaced one.
 pub fn install(bundle: *Bundle) std.mem.Allocator.Error!void {
     try bundle.addFunction("NUMBER", number);
     try bundle.addFunction("DATETIME", datetime);
@@ -49,7 +52,10 @@ pub fn install(bundle: *Bundle) std.mem.Allocator.Error!void {
 test install {
     var bundle: Bundle = try .init(std.testing.allocator, .root);
     defer bundle.deinit();
-    // `Bundle.init` calls this, so both are already there.
+    // `Bundle.init` already called this. Take them away, and put them back.
+    bundle.functions.clearRetainingCapacity();
+    try std.testing.expect(bundle.getFunction("NUMBER") == null);
+    try install(&bundle);
     try std.testing.expect(bundle.getFunction("NUMBER") != null);
     try std.testing.expect(bundle.getFunction("DATETIME") != null);
 }
@@ -81,7 +87,7 @@ pub fn number(call: Call) Value {
         // does and is occasionally what a translator wants to select on.
         .datetime => |d| .{ .number = .{
             .value = @floatFromInt(@divFloor(d.epoch_ms, std.time.ms_per_s)),
-            .options = options,
+            .options = (number_format.Options{}).override(options),
         } },
         .string => {
             call.report(.invalid_argument, "NUMBER");
@@ -98,14 +104,21 @@ test number {
         \\plain = { NUMBER($n) }
         \\rounded = { NUMBER($n, maximumFractionDigits: 2) }
         \\ungrouped = { NUMBER($n, useGrouping: "false") }
+        \\regrouped = { NUMBER($m, useGrouping: "true") }
         \\
     , .{}, null);
 
-    const args: Args = &.{.{ .name = "n", .value = .num(1234.56789) }};
+    // `$m` arrives without grouping, and a call may ask for it back: an
+    // option set to its default is still set.
+    const args: Args = &.{
+        .{ .name = "n", .value = .num(1234.56789) },
+        .{ .name = "m", .value = .{ .number = .{ .value = 1234.5, .options = .{ .use_grouping = false } } } },
+    };
     for ([_]struct { []const u8, []const u8 }{
         .{ "plain", "1,234.568" },
         .{ "rounded", "1,234.57" },
         .{ "ungrouped", "1234.568" },
+        .{ "regrouped", "1,234.5" },
     }) |case| {
         const name, const expected = case;
         const text = (try bundle.format(std.testing.allocator, name, args, null)).?;
@@ -119,8 +132,8 @@ test number {
 /// Only the ones on the reference implementation's list; anything else is
 /// ignored rather than refused, so a file written for a newer version still
 /// works.
-fn numberOptions(call: Call) number_format.Options {
-    var options: number_format.Options = .{};
+fn numberOptions(call: Call) number_format.Options.Changes {
+    var options: number_format.Options.Changes = .{};
 
     if (call.numberOption("minimumIntegerDigits")) |v| options.minimum_integer_digits = clamp(v);
     if (call.numberOption("minimumFractionDigits")) |v| options.minimum_fraction_digits = clamp(v);

@@ -61,6 +61,9 @@ const source_seeds = [_][]const u8{
     "## Group\n\n##",
     "m = }\n",
     "m = { 1.5 } { -2 } { 0 }\n",
+    // More fraction digits than a `u8` counts. `NumberLiteral.precision`
+    // narrowed the count unchecked and panicked resolving this.
+    "m = { 1." ++ @as([300]u8, @splat('0')) ++ " }\n",
     // An escape sequence whose body is not text. The parser rejects it and
     // names it in the annotation, so those bytes end up inside a sentence
     // that has to survive being written as JSON.

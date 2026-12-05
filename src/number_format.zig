@@ -122,38 +122,50 @@ pub const Options = struct {
     /// most currencies, zero for the yen, three for the dinar.
     currency_digits: u8 = 2,
 
-    /// Merge in only the options that were set, leaving the rest alone.
+    /// Options to change on a value that already has some: every field is
+    /// optional, and null leaves the value's own setting alone. What a
+    /// `NUMBER()` call was written with, applied by `override`.
     ///
-    /// This is how `NUMBER()` layers a call's options over those a value
-    /// already carried: `{ NUMBER($n, maximumFractionDigits: 2) }` where `$n`
-    /// arrived as a currency amount must stay a currency amount.
-    /// Layer `other`'s options over these, keeping what it did not set.
+    /// A struct of its own rather than a second `Options`, because an option
+    /// with a default cannot say whether it was set: `use_grouping = true`
+    /// could be the default or a call asking for grouping back.
+    pub const Changes = struct {
+        style: ?Style = null,
+        minimum_integer_digits: ?u8 = null,
+        minimum_fraction_digits: ?u8 = null,
+        maximum_fraction_digits: ?u8 = null,
+        minimum_significant_digits: ?u8 = null,
+        maximum_significant_digits: ?u8 = null,
+        use_grouping: ?bool = null,
+        currency: ?[]const u8 = null,
+        currency_display: ?CurrencyDisplay = null,
+        currency_text: ?[]const u8 = null,
+        currency_digits: ?u8 = null,
+    };
+
+    /// These options with `changes` applied: every option `changes` sets
+    /// replaces this one's, whatever it is set to, and every other is kept.
     ///
     /// This is how `NUMBER()` applies a call's options to a value that already
     /// carried some: `{ NUMBER($n, maximumFractionDigits: 2) }` where `$n`
-    /// arrived as a currency amount has to stay a currency amount.
-    pub fn override(self: Options, other: Options) Options {
+    /// arrived as a currency amount has to stay a currency amount, and
+    /// `useGrouping: "true"` turns grouping back on for one that arrived
+    /// without it.
+    pub fn override(self: Options, changes: Changes) Options {
         var merged = self;
-        if (other.style != .decimal) merged.style = other.style;
-        if (other.minimum_integer_digits) |v| merged.minimum_integer_digits = v;
-        if (other.minimum_fraction_digits) |v| merged.minimum_fraction_digits = v;
-        if (other.maximum_fraction_digits) |v| merged.maximum_fraction_digits = v;
-        if (other.minimum_significant_digits) |v| merged.minimum_significant_digits = v;
-        if (other.maximum_significant_digits) |v| merged.maximum_significant_digits = v;
-        if (!other.use_grouping) merged.use_grouping = false;
-        if (other.currency) |v| merged.currency = v;
-        if (other.currency_display != .symbol) merged.currency_display = other.currency_display;
-        if (other.currency_text.len != 0) merged.currency_text = other.currency_text;
-        if (other.currency_digits != 2) merged.currency_digits = other.currency_digits;
+        inline for (@typeInfo(Changes).@"struct".field_names) |name| {
+            if (@field(changes, name)) |v| @field(merged, name) = v;
+        }
         return merged;
     }
 
     test override {
-        const base: Options = .{ .style = .currency, .currency = "EUR", .currency_digits = 2 };
-        const merged = base.override(.{ .maximum_fraction_digits = 4 });
+        const base: Options = .{ .style = .currency, .currency = "EUR", .use_grouping = false };
+        const merged = base.override(.{ .maximum_fraction_digits = 4, .use_grouping = true });
 
-        // What the call asked for...
+        // What the call asked for, a default included...
         try testing.expectEqual(@as(?u8, 4), merged.maximum_fraction_digits);
+        try testing.expect(merged.use_grouping);
         // ...and what the value already was.
         try testing.expectEqual(Style.currency, merged.style);
         try testing.expectEqualStrings("EUR", merged.currency.?);

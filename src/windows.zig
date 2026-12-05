@@ -95,13 +95,16 @@ pub const max_name_len = 85;
 /// The languages the user would like the interface in, best first.
 ///
 /// The counterpart of `fluent.posix.fromEnviron`: a ranked list, which is what
-/// a fallback between bundles wants. Returns nothing on a target that is not
-/// Windows, and nothing if the call fails.
+/// a fallback between bundles wants, truncated to `buffer.len`. Returns
+/// nothing on a target that is not Windows, and nothing if the call fails --
+/// which it does if the user's list would not fit in eight names of the
+/// longest length Windows allows, rather than handing back part of it.
 pub fn preferredUiLanguages(buffer: []Locale) []Locale {
     if (!available) return buffer[0..0];
 
-    // Room for a good few names; the call says how much it wanted, and
-    // anything past this is more than a person has configured.
+    // Room for eight names of the longest length Windows allows. A list that
+    // needs more makes the call fail outright, rather than return the part
+    // that fits, but that is far more than a person configures.
     var names: [max_name_len * 8]u16 = undefined;
     var count: u32 = 0;
     var length: u32 = names.len;
@@ -141,7 +144,8 @@ pub fn userDefaultLocale() ?Locale {
 /// What each category should be formatted for, as Windows has it set.
 ///
 /// The display language answers `messages`; the regional format answers the
-/// other three, because Windows keeps one setting for all of them.
+/// other three, because Windows keeps one setting for all of them. When no
+/// display language can be read, the regional format answers `messages` too.
 pub fn categories() Categories {
     var buffer: [1]Locale = undefined;
     const preferred = preferredUiLanguages(&buffer);
@@ -280,6 +284,7 @@ test preferredUiLanguages {
     // Off Windows this is empty; on Windows it is whatever the user has set,
     // and all that can be asserted without knowing that is that every entry
     // came back a usable locale.
+    if (!available) try std.testing.expectEqual(@as(usize, 0), found.len);
     for (found) |locale| try std.testing.expect(locale.tag().len > 0);
 }
 

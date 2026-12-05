@@ -368,7 +368,9 @@ fn writePlaceable(out: *Out, expression: *const ast.Expression) std.Io.Writer.Er
 }
 
 /// Write one expression -- the contents of a placeable, without its braces.
-pub fn writeExpression(out: *Out, expression: *const ast.Expression) std.Io.Writer.Error!void {
+/// A select expression is written across lines, its variants indented to
+/// the writer's current depth, and ends with a newline.
+fn writeExpression(out: *Out, expression: *const ast.Expression) std.Io.Writer.Error!void {
     switch (expression.*) {
         .string_literal => |l| {
             try out.write("\"");

@@ -14,7 +14,7 @@
 //!
 //! const text = try bundle.format(gpa, "unread", &.{
 //!     .{ .name = "count", .value = .num(3) },
-//! }, null);
+//! }, null) orelse return error.NoSuchMessage;
 //! defer gpa.free(text);
 //! ```
 //!
@@ -231,12 +231,26 @@ pub const Call = struct {
     test numberOption {
         var bundle = try testBundle("m = { NUMBER($n, maximumFractionDigits: 2) }\n");
         defer bundle.deinit();
-        // Reached through a real call, since that is the only way an option arrives.
+        // Reached through a real call, which is how an option usually
+        // arrives: a translator wrote it.
         const text = (try bundle.format(std.testing.allocator, "m", &.{
             .{ .name = "n", .value = .num(1.23456) },
         }, null)).?;
         defer std.testing.allocator.free(text);
         try std.testing.expectEqualStrings("1.23", text);
+
+        // And null for an option that is there but is not a number.
+        const call: Call = .{
+            .arena = std.testing.allocator,
+            .gpa = std.testing.allocator,
+            .bundle = &bundle,
+            .errors = null,
+            .name = "NUMBER",
+            .positional = &.{},
+            .named = &.{.{ .name = "style", .value = .{ .string = "percent" } }},
+        };
+        try std.testing.expectEqual(@as(?f64, null), call.numberOption("style"));
+        try std.testing.expectEqual(@as(?f64, null), call.numberOption("absent"));
     }
 
     /// A named option as text, when it is text.
@@ -518,15 +532,17 @@ pub const Bundle = struct {
     /// does the currency *pattern* unless `setCurrencyLocale` is called after
     /// it. Plural rules do not: those follow the bundle's own locale, because
     /// `[one]` and `[few]` are keys the translator wrote in the language of
-    /// the text.
+    /// the text. A locale CLDR has no number data for, even after falling
+    /// back to its language, is written as CLDR's root locale writes numbers.
     pub fn setNumberLocale(self: *Bundle, locale: Locale) void {
         self.number_locale = locale;
         self.currency_locale = locale;
 
         const numbers = @import("cldr/numbers.zig");
-        // A locale CLDR does not cover keeps the root defaults, which are
-        // ISO-like and never wrong so much as unidiomatic.
-        const i = locale.lookup(numbers.keys) orelse return;
+        // A locale CLDR does not cover is written as root writes numbers,
+        // which is ISO-like and never wrong so much as unidiomatic -- and not
+        // as whatever locale was set before it.
+        const i = locale.lookup(numbers.keys) orelse Locale.root.lookup(numbers.keys).?;
         self.number_symbols = numbers.symbols[i];
         self.decimal_pattern = numbers.decimal_patterns[i];
         self.percent_pattern = numbers.percent_patterns[i];
@@ -546,6 +562,13 @@ pub const Bundle = struct {
         // The language is untouched, and so are its plural rules: English
         // still has `one` where German-the-number-format has no say.
         try std.testing.expectEqualStrings("en-US", bundle.locale.tag());
+
+        // A locale CLDR knows nothing of is written as root writes numbers,
+        // not as the German set before it.
+        bundle.setNumberLocale(try .parse("qaa"));
+        w = std.Io.Writer.fixed(&buffer);
+        try bundle.numberFormatter(.{}).format(1234.5, &w);
+        try std.testing.expectEqualStrings("1,234.5", w.buffered());
     }
 
     /// Write amounts of money the way `locale` does: `LC_MONETARY`.
@@ -555,12 +578,12 @@ pub const Bundle = struct {
     /// than a separate monetary set, so the decimal and grouping characters
     /// still come from `setNumberLocale`. POSIX does distinguish them
     /// (`mon_decimal_point`), and a locale pair that disagrees about it is not
-    /// served exactly.
+    /// served exactly. A locale CLDR has no data for gets root's pattern.
     pub fn setCurrencyLocale(self: *Bundle, locale: Locale) void {
         self.currency_locale = locale;
 
         const numbers = @import("cldr/numbers.zig");
-        const i = locale.lookup(numbers.keys) orelse return;
+        const i = locale.lookup(numbers.keys) orelse Locale.root.lookup(numbers.keys).?;
         self.currency_pattern = numbers.currency_patterns[i];
     }
 
@@ -581,12 +604,13 @@ pub const Bundle = struct {
     /// The month and weekday names, the order of the fields and the clock all
     /// come from here. `LANG=en_US.UTF-8 LC_TIME=en_GB.UTF-8` is the setting
     /// this exists for -- English messages, a twenty-four hour clock -- and
-    /// without it that user is shown `2:03 PM`.
+    /// without it that user is shown `2:03 PM`. A locale CLDR has no date
+    /// data for gets root's names and patterns.
     pub fn setDateLocale(self: *Bundle, locale: Locale) void {
         self.date_locale = locale;
 
         const dates = @import("cldr/dates.zig");
-        const i = locale.lookup(dates.keys) orelse return;
+        const i = locale.lookup(dates.keys) orelse Locale.root.lookup(dates.keys).?;
         self.date_names = dates.names[i];
     }
 
@@ -657,8 +681,11 @@ pub const Bundle = struct {
 
     /// Make a function available to translations.
     ///
-    /// The name must be upper case, because that is how Fluent's grammar tells
-    /// a function call from a message reference.
+    /// Only an upper-case name can be called, because that is how Fluent's
+    /// grammar tells a function call from a message reference; the name is
+    /// not checked. A name already present is replaced, `NUMBER` and
+    /// `DATETIME` included. `name` is not copied, so it must outlive the
+    /// bundle -- a string literal, normally.
     pub fn addFunction(self: *Bundle, name: []const u8, function: Function) Allocator.Error!void {
         try self.functions.put(self.gpa, name, function);
     }
@@ -688,11 +715,15 @@ pub const Bundle = struct {
         try std.testing.expectEqualStrings("ADA!", text);
     }
 
-    /// Format a message by name. The caller owns the returned text.
+    /// Format a message by name. The caller owns the returned text, allocated
+    /// with `gpa`.
     ///
     /// A message that is not in the bundle returns null rather than an error,
     /// so that an application falling back through several bundles can just
-    /// try the next one.
+    /// try the next one. So does a message that is there but has only
+    /// attributes and no value, which is also recorded in `errors` as
+    /// `.missing_value`. Problems inside the pattern are recorded in `errors`
+    /// and formatted as fallbacks; only running out of memory fails.
     pub fn format(
         self: *const Bundle,
         gpa: Allocator,
@@ -768,7 +799,13 @@ pub const Bundle = struct {
         try std.testing.expectEqual(Error.Kind.missing_value, errors.items[0].kind);
     }
 
-    /// Format one attribute of a message, such as a `.label`.
+    /// Format one attribute of a message, such as a `.label`. The caller owns
+    /// the returned text, allocated with `gpa`.
+    ///
+    /// Null when the message or the attribute does not exist, and nothing is
+    /// recorded in `errors` for that: asking after an optional attribute is
+    /// ordinary. Problems inside the pattern are recorded as `format` records
+    /// them.
     pub fn formatAttribute(
         self: *const Bundle,
         gpa: Allocator,
@@ -828,10 +865,13 @@ pub const Bundle = struct {
     ///
     /// `scratch` is used for the strings built along the way and is released
     /// before this returns; it is a separate allocator from whatever `w`
-    /// writes into so that a caller writing straight to a socket or a file
-    /// pays nothing for the intermediate values. The error list, if there is
-    /// one, is filled in with the bundle's allocator rather than this one,
-    /// because it outlives the call.
+    /// writes into. A pattern that is more than plain text is resolved whole
+    /// in `scratch` and then written to `w` in one piece. The error list, if
+    /// there is one, is filled in with the bundle's allocator rather than this
+    /// one, because it outlives the call.
+    ///
+    /// The only error is `OutOfMemory`, and a failure of `w` -- a full fixed
+    /// buffer, a closed socket -- is reported as that too.
     pub fn writePattern(
         self: *const Bundle,
         scratch: Allocator,

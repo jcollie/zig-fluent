@@ -44,7 +44,13 @@ pub const Locale = struct {
     ///
     /// Case is normalized as BCP 47 specifies -- language lower, script
     /// title, region upper -- so `EN-latn-us` and `en-Latn-US` are the same
-    /// locale and compare equal byte for byte.
+    /// locale and compare equal byte for byte. `_` separates subtags as well
+    /// as `-`, since that is how POSIX writes them.
+    ///
+    /// Only the language is checked: `error.InvalidLanguageTag` means it is
+    /// not two or three letters. A script or region that is missing or
+    /// malformed is simply absent, and everything after them -- variants,
+    /// extensions, private use -- is dropped without being checked.
     pub fn parse(text: []const u8) Error!Locale {
         var self: Locale = .{};
 

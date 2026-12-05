@@ -38,9 +38,27 @@ pub const Span = struct {
     start: usize = 0,
     end: usize = 0,
 
-    /// The text the span covers.
+    /// The text the span covers: `source[start..end]`. `source` is the text
+    /// the node was parsed from, normally `Resource.source`; the result
+    /// borrows from it.
     pub fn slice(self: Span, source: []const u8) []const u8 {
         return source[self.start..self.end];
+    }
+
+    test slice {
+        const parse = @import("parser.zig").parse;
+
+        var resource = try parse(std.testing.allocator, "hello = Hi\n    .title = Greeting\n");
+        defer resource.deinit();
+        const message = resource.body[0].message;
+
+        // A message's span runs to the end of its last attribute; an
+        // identifier's covers the name alone.
+        try std.testing.expectEqualStrings("hello = Hi\n    .title = Greeting", message.span.slice(resource.source));
+        try std.testing.expectEqualStrings("hello", message.id.span.slice(resource.source));
+        try std.testing.expectEqualStrings("title", message.attributes[0].id.span.slice(resource.source));
+        // A span nobody set covers nothing.
+        try std.testing.expectEqualStrings("", (Span{}).slice(resource.source));
     }
 };
 
@@ -159,16 +177,16 @@ pub const Expression = union(enum) {
     placeable: *const Expression,
 };
 
-/// A double-quoted string, `"like this"`.
-///
-/// `value` is the text **as written**, with its escape sequences intact: the
-/// literal `"A"` is stored as the six characters `A`, not as `A`.
-/// The parser has already checked that every escape is well-formed, so the
-/// resolver can unescape without re-validating, and a serializer can write the
-/// literal back out byte for byte. Call `unescape` to get the value itself.
 /// U+FFFD, which stands in for a code point that names nothing.
 const replacement_character = "\u{FFFD}";
 
+/// A double-quoted string, `"like this"`.
+///
+/// `value` is the text **as written**, with its escape sequences intact: the
+/// literal `"\u0041"` is stored as the six characters `\u0041`, not as `A`.
+/// The parser has already checked that every escape is well-formed, so the
+/// resolver can unescape without re-validating, and a serializer can write the
+/// literal back out byte for byte. Call `unescape` to get the value itself.
 pub const StringLiteral = struct {
     value: []const u8,
 
@@ -259,7 +277,8 @@ pub const StringLiteral = struct {
 pub const NumberLiteral = struct {
     value: []const u8,
 
-    /// The value as a float.
+    /// The value as a float, or 0 if `value` is not a well-formed number --
+    /// which a literal the parser made always is.
     pub fn toFloat(self: NumberLiteral) f64 {
         return std.fmt.parseFloat(f64, self.value) catch 0;
     }
@@ -269,10 +288,13 @@ pub const NumberLiteral = struct {
         try std.testing.expectEqual(@as(f64, -2.5), (NumberLiteral{ .value = "-2.500" }).toFloat());
     }
 
-    /// How many digits were written after the decimal point.
+    /// How many digits were written after the decimal point, capped at 100:
+    /// ECMA-402's limit on a fraction digit count, and the same cap
+    /// `NUMBER()` puts on one written as an option. A translation may write
+    /// as many digits as it likes, and the count must not overflow.
     pub fn precision(self: NumberLiteral) u8 {
         const dot = std.mem.indexOfScalar(u8, self.value, '.') orelse return 0;
-        return @intCast(self.value.len - dot - 1);
+        return @intCast(@min(self.value.len - dot - 1, 100));
     }
 
     test precision {
@@ -281,6 +303,9 @@ pub const NumberLiteral = struct {
         try std.testing.expectEqual(@as(u8, 0), (NumberLiteral{ .value = "1" }).precision());
         try std.testing.expectEqual(@as(u8, 1), (NumberLiteral{ .value = "1.0" }).precision());
         try std.testing.expectEqual(@as(u8, 3), (NumberLiteral{ .value = "-2.500" }).precision());
+        // More digits than a `u8` counts, which once crashed the resolver.
+        const long = "1." ++ @as([300]u8, @splat('0'));
+        try std.testing.expectEqual(@as(u8, 100), (NumberLiteral{ .value = long }).precision());
     }
 };
 

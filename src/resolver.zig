@@ -71,7 +71,9 @@ pub const Scope = struct {
     /// in it, so nothing needs freeing individually and nothing outlives the
     /// call that made it.
     arena: Allocator,
-    /// The caller's allocator, used only for the error list.
+    /// The allocator the error list is built with: the bundle's, which is
+    /// what `Bundle.writePattern` passes, so that every call appending to one
+    /// list agrees about it.
     ///
     /// Deliberately not the arena: the list belongs to the caller, who created
     /// it before this call and will free it afterwards, and an arena that goes
@@ -102,18 +104,19 @@ pub const Scope = struct {
     }
 
     test deinit {
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
-
         var bundle: Bundle = try .init(std.testing.allocator, .root);
         defer bundle.deinit();
 
+        // The testing allocator standing in for the arena, so that anything
+        // `deinit` failed to give back is reported as a leak.
         var scope: Scope = .{
             .bundle = &bundle,
-            .arena = arena.allocator(),
+            .arena = std.testing.allocator,
             .gpa = std.testing.allocator,
             .args = &.{},
         };
+        const pattern = [_]ast.PatternElement{.{ .text = "x" }};
+        try scope.dirty.append(scope.arena, &pattern);
         scope.deinit();
     }
 

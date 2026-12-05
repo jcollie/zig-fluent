@@ -54,9 +54,16 @@ pub fn fromEpochMilliIn(epoch_ms: i64, zone: TimeZone) DateTime {
 }
 
 test fromEpochMilliIn {
-    // What a clock in a given place actually read at an instant is a question
-    // only the IANA database can answer; UTC is the one zone that needs none.
-    try testing.expectEqual(@as(i32, 0), fromEpochMilli(0).offset);
+    // A zone from a POSIX rule, which needs no IANA database: Japan, nine
+    // hours ahead of UTC all year round. The epoch was 9 a.m. there.
+    const tokyo = try TimeZone.fromRule("JST-9");
+    const moment = fromEpochMilliIn(0, tokyo);
+    try testing.expectEqual(@as(datetime.Year, 1970), moment.year);
+    try testing.expectEqual(@as(datetime.Hour, 9), moment.hour);
+    try testing.expectEqual(@as(i32, 9 * 60 * 60), moment.offset);
+
+    // In UTC it is the same as `fromEpochMilli`.
+    try testing.expectEqual(fromEpochMilli(0).hour, fromEpochMilliIn(0, TimeZone.utc).hour);
 }
 
 /// How much of a date or time to show, and in what style.
@@ -100,11 +107,6 @@ pub const Options = struct {
     pub const MonthWidth = enum { numeric, @"2-digit", narrow, short, long };
     pub const TimeZoneName = enum { short, long, short_offset, long_offset };
 
-    /// Whether any field at all was asked for.
-    ///
-    /// ECMA-402 falls back to year, month and day when nothing is requested,
-    /// which is what makes a bare `DATETIME($d)` show a date rather than
-    /// nothing.
     /// Whether any field at all was asked for.
     ///
     /// ECMA-402 falls back to year, month and day when nothing is requested,
@@ -321,6 +323,13 @@ pub const Formatter = struct {
     /// *what* to ask for and lets that decide how it is written. What is
     /// left here is the part that is Fluent's rather than a calendar's --
     /// turning `DATETIME()`'s options into a skeleton.
+    ///
+    /// The moment is read in `options.time_zone` if that is set, else in
+    /// `zone`, else in UTC. A `Names` with no `availableFormats` -- root's,
+    /// or one written by hand -- has nothing to match fields against, and
+    /// writes its short date whatever fields were asked for. A pattern that
+    /// fails to render writes nothing rather than an error; only `w` failing
+    /// is reported.
     pub fn format(self: Formatter, epoch_ms: i64, w: *std.Io.Writer) std.Io.Writer.Error!void {
         const zone = self.options.time_zone orelse self.zone;
         const moment = if (zone) |z| fromEpochMilliIn(epoch_ms, z.*) else fromEpochMilli(epoch_ms);

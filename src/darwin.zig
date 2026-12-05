@@ -221,6 +221,9 @@ test preferredUiLanguages {
 /// display language the way Windows keeps the regional format apart from the
 /// interface language. It is a POSIX-shaped name -- `en_US`, `pt_BR` -- with
 /// ICU keywords after an `@` that are not part of the locale and are cut.
+///
+/// Null off macOS, and when `AppleLocale` is unset, is not a string, or does
+/// not name a locale -- `C` and `POSIX` included, as `fromName` reads them.
 pub fn userDefaultLocale() ?Locale {
     if (!available) return null;
 
@@ -279,6 +282,7 @@ test fromName {
 /// The display language answers `messages`; the region answers the other
 /// three, because macOS keeps one setting for all of them -- the same shape
 /// as Windows and unlike POSIX, which has an environment variable apiece.
+/// When no display language can be read, the region answers `messages` too.
 pub fn categories() Categories {
     var buffer: [1]Locale = undefined;
     const preferred = preferredUiLanguages(&buffer);

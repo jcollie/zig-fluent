@@ -76,6 +76,25 @@ pub fn negotiate(
     return out[0..n];
 }
 
+test negotiate {
+    // The translations an application ships, its source language first.
+    const shipped = [_]Locale{ try .parse("en-US"), try .parse("de"), try .parse("pt-BR"), try .parse("zh-TW") };
+    // What a user asked for, best first: Portuguese from Portugal, then Hong
+    // Kong Chinese.
+    const wanted = [_]Locale{ try .parse("pt-PT"), try .parse("zh-HK") };
+
+    // The whole chain: Brazilian Portuguese for the sibling region, Taiwan's
+    // Traditional Chinese for Hong Kong's, and the source language last.
+    var order: [shipped.len]usize = undefined;
+    try std.testing.expectEqualSlices(usize, &.{ 2, 3, 0 }, negotiate(&wanted, &shipped, .{ .default = 0 }, &order));
+
+    // Room for one is the single best choice...
+    try std.testing.expectEqualSlices(usize, &.{2}, negotiate(&wanted, &shipped, .{ .default = 0 }, order[0..1]));
+    // ...and the default when nothing matches.
+    const japanese = [_]Locale{try .parse("ja")};
+    try std.testing.expectEqualSlices(usize, &.{0}, negotiate(&japanese, &shipped, .{ .default = 0 }, order[0..1]));
+}
+
 const Pass = *const fn (want: *const Locale, want_max: *const Locale, have: *const Locale) bool;
 
 const passes = [_]Pass{ exact, broader, sameMaximized, sameScript };

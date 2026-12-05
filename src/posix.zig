@@ -69,6 +69,25 @@ pub const Variables = struct {
     lc_monetary: ?[]const u8 = null,
     /// `LANG`: the default for every category.
     lang: ?[]const u8 = null,
+
+    /// The same, with every variable set to the empty string made null.
+    /// POSIX treats an empty variable as an unset one, so `LC_ALL=` must not
+    /// hide the `LANG` beneath it.
+    pub fn withoutEmpty(self: Variables) Variables {
+        var out = self;
+        inline for (@typeInfo(Variables).@"struct".field_names) |name| {
+            if (@field(out, name)) |value| {
+                if (value.len == 0) @field(out, name) = null;
+            }
+        }
+        return out;
+    }
+
+    test withoutEmpty {
+        const cleaned = (Variables{ .lc_all = "", .lang = "de_DE" }).withoutEmpty();
+        try std.testing.expectEqual(@as(?[]const u8, null), cleaned.lc_all);
+        try std.testing.expectEqualStrings("de_DE", cleaned.lang.?);
+    }
 };
 
 /// One locale per category. See `fluent.Categories`.
@@ -77,10 +96,12 @@ pub const Categories = @import("locale.zig").Categories;
 /// The locale each category asks for.
 ///
 /// The precedence is POSIX's, per category: `LC_ALL` if it is set, else the
-/// category's own variable, else `LANG`. `LANGUAGE` plays no part -- it is
+/// category's own variable, else `LANG`. A variable set to the empty string
+/// counts as unset, as POSIX says. `LANGUAGE` plays no part -- it is
 /// gettext's, it ranks translations, and there is nothing to rank about a
 /// decimal separator.
-pub fn categoriesFromVariables(variables: Variables) Categories {
+pub fn categoriesFromVariables(given: Variables) Categories {
+    const variables = given.withoutEmpty();
     return .{
         .messages = categoryLocale(variables, variables.lc_messages),
         .numeric = categoryLocale(variables, variables.lc_numeric),
@@ -111,6 +132,10 @@ test categoriesFromVariables {
     });
     try std.testing.expectEqualStrings("fr-FR", all.time.?.tag());
     try std.testing.expectEqualStrings("fr-FR", all.numeric.?.tag());
+
+    // An empty `LC_ALL` is an unset one, and hides nothing beneath it.
+    const empty = categoriesFromVariables(.{ .lc_all = "", .lc_time = "", .lang = "de_DE.UTF-8" });
+    try std.testing.expectEqualStrings("de-DE", empty.time.?.tag());
 
     // Nothing set, or set to `C`: no preference at all.
     const none = categoriesFromVariables(.{});
@@ -156,10 +181,15 @@ test categoryLocale {
 /// longer than the buffer is truncated: past a handful nobody is being served
 /// better.
 ///
+/// The base locale is POSIX's choice for `LC_MESSAGES`: `LC_ALL`, else
+/// `LC_MESSAGES`, else `LANG`, where a variable set to the empty string counts
+/// as unset. `LANGUAGE` ranks languages ahead of it.
+///
 /// An empty result means "no preference" -- the variables are unset, or say
 /// `C` -- and a caller should use whatever locale its own messages are written
 /// in.
-pub fn fromVariables(buffer: []Locale, variables: Variables) []Locale {
+pub fn fromVariables(buffer: []Locale, given: Variables) []Locale {
+    const variables = given.withoutEmpty();
     // The category that decides the language, by POSIX's precedence.
     const base = variables.lc_all orelse variables.lc_messages orelse variables.lang orelse "";
 
@@ -206,6 +236,9 @@ test fromVariables {
     try expectChain(&.{}, fromVariables(&buffer, .{ .language = "ru:ja", .lc_all = "C" }));
     try expectChain(&.{}, fromVariables(&buffer, .{ .language = "ru:ja" }));
     try expectChain(&.{}, fromVariables(&buffer, .{}));
+
+    // An empty variable is an unset one: `LANG` still answers beneath it.
+    try expectChain(&.{"de-DE"}, fromVariables(&buffer, .{ .lc_all = "", .lc_messages = "", .lang = "de_DE.UTF-8" }));
 }
 
 /// The locales the process's own environment asks for.
@@ -229,10 +262,10 @@ pub fn fromEnviron(buffer: []Locale, environ: *const std.process.Environ.Map) []
 ///
 /// Only a variable that is set counts. An unset one is an absence, and POSIX
 /// treats one set to the empty string as unset too, so neither is a request.
-pub fn saysUnlocalized(variables: Variables) bool {
+pub fn saysUnlocalized(given: Variables) bool {
+    const variables = given.withoutEmpty();
     const base = variables.lc_all orelse variables.lc_messages orelse
         variables.lang orelse return false;
-    if (base.len == 0) return false;
     return isUnlocalized(base);
 }
 
@@ -245,6 +278,8 @@ test saysUnlocalized {
     // Silence is not a request, which is the whole point of this function.
     try std.testing.expect(!saysUnlocalized(.{}));
     try std.testing.expect(!saysUnlocalized(.{ .lc_all = "" }));
+    // An empty `LC_ALL` is unset, so the `LANG` beneath it speaks.
+    try std.testing.expect(saysUnlocalized(.{ .lc_all = "", .lang = "C" }));
     // Nor is a `LANGUAGE` with nothing to apply it to.
     try std.testing.expect(!saysUnlocalized(.{ .language = "ru:ja" }));
 
@@ -412,8 +447,9 @@ test fromName {
 ///    glibc has no modifier for is dropped, since nothing else could say it.
 ///
 /// So `fromName` of what this writes is `locale` again, once both are
-/// maximized. A locale with no script is written as it stands: `de` is `de`,
-/// `pt-BR` is `pt_BR`.
+/// maximized -- unless a script was dropped for want of a glibc modifier:
+/// `zh-Hant-CN` is written `zh_CN`, which reads back as Simplified. A locale
+/// with no script is written as it stands: `de` is `de`, `pt-BR` is `pt_BR`.
 pub fn formatName(locale: Locale, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll(locale.language());
 

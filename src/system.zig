@@ -37,12 +37,17 @@ pub const Categories = @import("locale.zig").Categories;
 
 /// The locales the user would like, best first.
 ///
-/// Only two things rank: GNU's `LANGUAGE` and Windows' preferred UI languages.
-/// Everything else contributes one locale, so a chain longer than one means
-/// the user said so explicitly.
+/// The environment is asked first, on every platform, as `posix.fromEnviron`
+/// reads it. If it says nothing, macOS is asked for `AppleLanguages` and
+/// Windows for its preferred UI languages; if it says `C`, nobody is.
 ///
-/// An empty result means no preference -- nothing is set, or `LC_ALL=C` -- and
-/// the caller should use whatever locale its own messages are written in.
+/// Only three things rank: GNU's `LANGUAGE`, macOS' `AppleLanguages` and
+/// Windows' preferred UI languages. Everything else contributes one locale,
+/// so a chain longer than one means the user said so explicitly.
+///
+/// An empty result means no preference -- `LC_ALL=C` or the like, or nothing
+/// set and no operating system to ask -- and the caller should use whatever
+/// locale its own messages are written in.
 pub fn preferredLocales(buffer: []Locale, environ: *const std.process.Environ.Map) []Locale {
     const from_environment = posix.fromEnviron(buffer, environ);
     if (from_environment.len != 0) return from_environment;
@@ -87,9 +92,14 @@ test preferredLocales {
 /// What each category should be formatted for.
 ///
 /// POSIX lets a user set these four apart with `LC_NUMERIC`, `LC_TIME` and
-/// `LC_MONETARY`; Windows splits them two ways, into a display language and a
-/// regional format that governs the other three. Either way a null means the
-/// category was not set and the caller's own default applies.
+/// `LC_MONETARY`; macOS and Windows split them two ways, into a display
+/// language and a regional format that governs the other three.
+///
+/// If the environment sets any category, its answer is taken whole, and a
+/// category it leaves unset is null rather than filled in from the operating
+/// system. If it says `C`, every category is null. Only when it says nothing
+/// at all are macOS or Windows asked. A null means the caller's own default
+/// applies.
 pub fn categories(environ: *const std.process.Environ.Map) Categories {
     const from_environment = posix.categoriesFromEnviron(environ);
     // Any category set at all means the environment is being used, and
@@ -147,7 +157,9 @@ test categories {
 ///
 /// The three lines every application writes, so that it need not write them:
 /// numbers, money and dates each follow the category the user set for them,
-/// and a category left unset leaves the bundle as it was.
+/// and a category left unset leaves the bundle as it was -- except money,
+/// which follows the number locale when only that is set, because
+/// `setNumberLocale` sets the currency locale too.
 ///
 /// The bundle's own locale is untouched, and so are its plural rules -- those
 /// belong to the language the text is written in, not to the reader's
