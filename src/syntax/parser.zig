@@ -95,8 +95,16 @@ const Parser = struct {
 
             if (last_comment) |held| {
                 switch (entry) {
-                    .message => |*m| m.comment = held,
-                    .term => |*t| t.comment = held,
+                    // The entry's span grows to take in its comment, as
+                    // `fluent-syntax` measures it.
+                    .message => |*m| {
+                        m.comment = held;
+                        m.span.start = held.span.start;
+                    },
+                    .term => |*t| {
+                        t.comment = held;
+                        t.span.start = held.span.start;
+                    },
                     // Junk gets no comment: the comment was written about
                     // something that did not parse, and is worth keeping as a
                     // comment in its own right.
@@ -140,6 +148,7 @@ const Parser = struct {
         return .{ .junk = .{
             .content = self.stream.source[entry_start..next_entry_start],
             .annotations = annotations,
+            .span = .{ .start = entry_start, .end = next_entry_start },
         } };
     }
 
@@ -155,6 +164,7 @@ const Parser = struct {
 
     /// Read a comment, joining the consecutive lines of the same depth.
     fn getComment(self: *Parser) Error!ast.Comment {
+        const start = self.stream.index;
         // -1 until the first line has been read and has said how deep this
         // comment is; after that, every continuation line must be exactly as
         // deep, so that `##` below `#` starts a new comment rather than
@@ -190,6 +200,7 @@ const Parser = struct {
                 else => .resource,
             },
             .content = try content.toOwnedSlice(self.arena),
+            .span = .{ .start = start, .end = self.stream.index },
         };
     }
 
@@ -200,6 +211,7 @@ const Parser = struct {
 
     /// Read `id = value` with its attributes.
     fn getMessage(self: *Parser) Error!ast.Message {
+        const start = self.stream.index;
         const id = try self.getIdentifier();
         _ = self.stream.skipBlankInline();
         try self.stream.expectChar('=');
@@ -212,11 +224,18 @@ const Parser = struct {
         // that the mistake surfaces rather than resolving to the empty string.
         if (value == null and attributes.len == 0) return self.stream.fail(.E0005, id.name);
 
-        return .{ .id = id, .value = value, .attributes = attributes, .comment = null };
+        return .{
+            .id = id,
+            .value = value,
+            .attributes = attributes,
+            .comment = null,
+            .span = .{ .start = start, .end = self.stream.index },
+        };
     }
 
     /// Read `-id = value` with its attributes.
     fn getTerm(self: *Parser) Error!ast.Term {
+        const start = self.stream.index;
         try self.stream.expectChar('-');
         const id = try self.getIdentifier();
         _ = self.stream.skipBlankInline();
@@ -227,17 +246,24 @@ const Parser = struct {
         const value = try self.maybeGetPattern() orelse return self.stream.fail(.E0006, id.name);
         const attributes = try self.getAttributes();
 
-        return .{ .id = id, .value = value, .attributes = attributes, .comment = null };
+        return .{
+            .id = id,
+            .value = value,
+            .attributes = attributes,
+            .comment = null,
+            .span = .{ .start = start, .end = self.stream.index },
+        };
     }
 
     /// Read one `.name = value`.
     fn getAttribute(self: *Parser) Error!ast.Attribute {
+        const start = self.stream.index;
         try self.stream.expectChar('.');
         const id = try self.getIdentifier();
         _ = self.stream.skipBlankInline();
         try self.stream.expectChar('=');
         const value = try self.maybeGetPattern() orelse return self.stream.fail(.E0012, null);
-        return .{ .id = id, .value = value };
+        return .{ .id = id, .value = value, .span = .{ .start = start, .end = self.stream.index } };
     }
 
     /// Read the attributes that follow a message or a term.
@@ -285,7 +311,10 @@ const Parser = struct {
         const start = self.stream.index;
         _ = try self.stream.takeIdStart();
         while (self.stream.takeIdChar()) |_| {}
-        return .{ .name = self.stream.source[start..self.stream.index] };
+        return .{
+            .name = self.stream.source[start..self.stream.index],
+            .span = .{ .start = start, .end = self.stream.index },
+        };
     }
 
     // -- patterns -----------------------------------------------------------

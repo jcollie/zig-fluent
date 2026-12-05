@@ -51,22 +51,81 @@ pub const Options = struct {
     /// it does not understand, in a file it has just rewritten around it. A
     /// formatter that must not lose anything should turn it on.
     with_junk: bool = false,
+
+    /// Whether to keep a blank line wherever the source had one between two
+    /// entries.
+    ///
+    /// Off by default, matching the reference, which writes messages flush
+    /// against each other. A formatter wants it on: translators group related
+    /// messages with blank lines, and a formatter that takes them out is one
+    /// nobody runs twice. Several blank lines in a row become one, so the
+    /// output is still the same however the input was spaced.
+    ///
+    /// It reads the spans the parser recorded, so a tree built by hand, whose
+    /// spans are all zero, comes out as it would without it.
+    blank_lines: bool = false,
 };
 
 /// Write `resource` as FTL.
 pub fn serialize(resource: ast.Resource, w: *std.Io.Writer, options: Options) std.Io.Writer.Error!void {
     var out: Out = .{ .w = w };
     var state: State = .{};
+    var previous_end: ?usize = null;
 
     for (resource.body) |entry| {
         if (entry == .junk and !options.with_junk) continue;
+        const span = entrySpan(entry);
+        if (options.blank_lines) {
+            if (previous_end) |end| state.blank_line_before = hasBlankLine(resource.source, end, span.start);
+        }
         try writeEntry(&out, entry, state);
         state = .{
             .wrote_any = true,
             .after_junk = entry == .junk,
             .after_standalone_comment = entry == .comment and entry.comment.level == .comment,
         };
+        previous_end = span.end;
     }
+}
+
+fn entrySpan(entry: ast.Entry) ast.Span {
+    return switch (entry) {
+        inline else => |e| e.span,
+    };
+}
+
+/// Whether `source[start..end]`, the text between two entries, holds a line
+/// with nothing on it.
+fn hasBlankLine(source: []const u8, start: usize, end: usize) bool {
+    if (start >= end or end > source.len) return false;
+    var newlines: usize = 0;
+    for (source[start..end]) |c| switch (c) {
+        '\n' => {
+            newlines += 1;
+            if (newlines == 2) return true;
+        },
+        ' ', '\r' => {},
+        else => newlines = 0,
+    };
+    return false;
+}
+
+test "blank lines between entries are kept when asked for" {
+    const source = "a = A\n\n\n\nb = B\nc =\n    C\n\n# about d\nd = D\n";
+
+    var resource = try parse(std.testing.allocator, source);
+    defer resource.deinit();
+
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try serialize(resource, &out.writer, .{ .blank_lines = true });
+    // Several blank lines become one, none becomes none, and the one above a
+    // comment is not doubled.
+    try std.testing.expectEqualStrings("a = A\n\nb = B\nc = C\n\n# about d\nd = D\n", out.written());
+
+    out.clearRetainingCapacity();
+    try serialize(resource, &out.writer, .{});
+    try std.testing.expectEqualStrings("a = A\nb = B\nc = C\n\n# about d\nd = D\n", out.written());
 }
 
 test serialize {
@@ -89,6 +148,9 @@ const State = struct {
     after_junk: bool = false,
     /// Whether the last entry written was a `#` comment standing on its own.
     after_standalone_comment: bool = false,
+    /// Whether the source had a blank line before this entry, and it is to
+    /// be kept.
+    blank_line_before: bool = false,
 };
 
 /// A writer that knows how deep it is nested and how it ended.
@@ -175,7 +237,8 @@ fn writeEntry(out: *Out, entry: ast.Entry, state: State) std.Io.Writer.Error!voi
     // read the other way round: a `#` comment belongs to the entry directly
     // beneath it, so a comment that stood alone must not be written flush
     // against whatever comes next, or the next entry adopts it.
-    const wants_gap = startsWithComment(entry) or state.after_standalone_comment;
+    const wants_gap = startsWithComment(entry) or state.after_standalone_comment or
+        state.blank_line_before;
 
     const separate = state.wrote_any and wants_gap and
         !state.after_junk and !out.atBlankLine();

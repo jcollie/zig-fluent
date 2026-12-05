@@ -13,11 +13,12 @@
 //! `fluent-syntax` -- a linter, a translation-platform importer -- reads this
 //! JSON, so anything in this repository can feed one without reimplementing it.
 //!
-//! Spans are not written, deliberately. They are optional in the model, and
-//! this parser counts bytes where `fluent-syntax` counts UTF-16 code units, so
-//! a span written here would not compare equal to the reference for any file
-//! with a non-ASCII character in it. The one exception is the point an
-//! annotation reports, which `Options.annotations` writes in bytes and says so.
+//! Spans are not written unless `Options.spans` asks for them. They are
+//! optional in the model, and this parser counts bytes where `fluent-syntax`
+//! counts UTF-16 code units, so a span written here would not compare equal
+//! to the reference for any file with a non-ASCII character in it. The point
+//! an annotation reports is likewise in bytes, and `Options.annotations` says
+//! so.
 //!
 //! Annotations are an empty array by default, because the reference fixtures
 //! are generated with them stripped. `fluent.js` keeps a second corpus that
@@ -40,6 +41,15 @@ pub const Options = struct {
     /// comparing it against `fluent-syntax`, which counts UTF-16 code units,
     /// has to convert.
     annotations: bool = false,
+
+    /// Whether to write a `span` on the nodes that record one: every
+    /// `Identifier`, `Message`, `Term`, `Attribute`, comment and `Junk`.
+    ///
+    /// The offsets are bytes into the source, not the UTF-16 code units
+    /// `fluent-syntax` writes, for the reason given at the top of this file.
+    /// The other nodes -- patterns, placeables, expressions -- have no span
+    /// to write and are written without one.
+    spans: bool = false,
 };
 
 /// Write `resource` as JSON in Fluent's interchange shape.
@@ -79,29 +89,31 @@ fn writeEntry(s: *std.json.Stringify, entry: ast.Entry, options: Options) std.Io
             try s.beginObject();
             try field(s, "type", "Message");
             try s.objectField("id");
-            try writeIdentifier(s, m.id);
+            try writeIdentifier(s, m.id, options);
             try s.objectField("value");
-            if (m.value) |p| try writePattern(s, p) else try s.write(null);
+            if (m.value) |p| try writePattern(s, p, options) else try s.write(null);
             try s.objectField("attributes");
-            try writeAttributes(s, m.attributes);
+            try writeAttributes(s, m.attributes, options);
             try s.objectField("comment");
-            if (m.comment) |c| try writeComment(s, c) else try s.write(null);
+            if (m.comment) |c| try writeComment(s, c, options) else try s.write(null);
+            try writeSpan(s, m.span, options);
             try s.endObject();
         },
         .term => |t| {
             try s.beginObject();
             try field(s, "type", "Term");
             try s.objectField("id");
-            try writeIdentifier(s, t.id);
+            try writeIdentifier(s, t.id, options);
             try s.objectField("value");
-            try writePattern(s, t.value);
+            try writePattern(s, t.value, options);
             try s.objectField("attributes");
-            try writeAttributes(s, t.attributes);
+            try writeAttributes(s, t.attributes, options);
             try s.objectField("comment");
-            if (t.comment) |c| try writeComment(s, c) else try s.write(null);
+            if (t.comment) |c| try writeComment(s, c, options) else try s.write(null);
+            try writeSpan(s, t.span, options);
             try s.endObject();
         },
-        .comment => |c| try writeComment(s, c),
+        .comment => |c| try writeComment(s, c, options),
         .junk => |j| {
             try s.beginObject();
             try field(s, "type", "Junk");
@@ -110,6 +122,7 @@ fn writeEntry(s: *std.json.Stringify, entry: ast.Entry, options: Options) std.Io
             if (options.annotations) for (j.annotations) |a| try writeAnnotation(s, a);
             try s.endArray();
             try field(s, "content", j.content);
+            try writeSpan(s, j.span, options);
             try s.endObject();
         },
     }
@@ -273,7 +286,7 @@ test "Escaping replaces what is not text" {
 }
 
 /// A comment, whose node type says how many `#` it was written with.
-fn writeComment(s: *std.json.Stringify, comment: ast.Comment) std.Io.Writer.Error!void {
+fn writeComment(s: *std.json.Stringify, comment: ast.Comment, options: Options) std.Io.Writer.Error!void {
     try s.beginObject();
     try field(s, "type", switch (comment.level) {
         .comment => "Comment",
@@ -281,34 +294,63 @@ fn writeComment(s: *std.json.Stringify, comment: ast.Comment) std.Io.Writer.Erro
         .resource => "ResourceComment",
     });
     try field(s, "content", comment.content);
+    try writeSpan(s, comment.span, options);
     try s.endObject();
 }
 
 /// The `.name = value` attributes of a message or term.
-fn writeAttributes(s: *std.json.Stringify, attributes: []const ast.Attribute) std.Io.Writer.Error!void {
+fn writeAttributes(s: *std.json.Stringify, attributes: []const ast.Attribute, options: Options) std.Io.Writer.Error!void {
     try s.beginArray();
     for (attributes) |a| {
         try s.beginObject();
         try field(s, "type", "Attribute");
         try s.objectField("id");
-        try writeIdentifier(s, a.id);
+        try writeIdentifier(s, a.id, options);
         try s.objectField("value");
-        try writePattern(s, a.value);
+        try writePattern(s, a.value, options);
+        try writeSpan(s, a.span, options);
         try s.endObject();
     }
     try s.endArray();
 }
 
 /// An `Identifier` node, which is how every name is written.
-fn writeIdentifier(s: *std.json.Stringify, id: ast.Identifier) std.Io.Writer.Error!void {
+fn writeIdentifier(s: *std.json.Stringify, id: ast.Identifier, options: Options) std.Io.Writer.Error!void {
     try s.beginObject();
     try field(s, "type", "Identifier");
     try field(s, "name", id.name);
+    try writeSpan(s, id.span, options);
     try s.endObject();
 }
 
+/// A node's `span` field, if spans were asked for.
+fn writeSpan(s: *std.json.Stringify, span: ast.Span, options: Options) std.Io.Writer.Error!void {
+    if (!options.spans) return;
+    try s.objectField("span");
+    try s.beginObject();
+    try field(s, "type", "Span");
+    try s.objectField("start");
+    try s.write(span.start);
+    try s.objectField("end");
+    try s.write(span.end);
+    try s.endObject();
+}
+
+test "spans are written only when asked for" {
+    var resource = try @import("parser.zig").parse(std.testing.allocator, "hello = Hi\n");
+    defer resource.deinit();
+
+    var buffer: [1024]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try write(resource, &w, .{ .spans = true });
+
+    try std.testing.expectEqualStrings(
+        \\{"type":"Resource","body":[{"type":"Message","id":{"type":"Identifier","name":"hello","span":{"type":"Span","start":0,"end":5}},"value":{"type":"Pattern","elements":[{"type":"TextElement","value":"Hi"}]},"attributes":[],"comment":null,"span":{"type":"Span","start":0,"end":10}}]}
+    , w.buffered());
+}
+
 /// A `Pattern`: the text and placeables that make up a value.
-fn writePattern(s: *std.json.Stringify, pattern: ast.Pattern) std.Io.Writer.Error!void {
+fn writePattern(s: *std.json.Stringify, pattern: ast.Pattern, options: Options) std.Io.Writer.Error!void {
     try s.beginObject();
     try field(s, "type", "Pattern");
     try s.objectField("elements");
@@ -320,23 +362,23 @@ fn writePattern(s: *std.json.Stringify, pattern: ast.Pattern) std.Io.Writer.Erro
             try field(s, "value", t);
             try s.endObject();
         },
-        .placeable => |e| try writePlaceable(s, e),
+        .placeable => |e| try writePlaceable(s, e, options),
     };
     try s.endArray();
     try s.endObject();
 }
 
 /// A `Placeable`, the `{ ... }` wrapper around an expression.
-fn writePlaceable(s: *std.json.Stringify, expression: *const ast.Expression) std.Io.Writer.Error!void {
+fn writePlaceable(s: *std.json.Stringify, expression: *const ast.Expression, options: Options) std.Io.Writer.Error!void {
     try s.beginObject();
     try field(s, "type", "Placeable");
     try s.objectField("expression");
-    try writeExpression(s, expression);
+    try writeExpression(s, expression, options);
     try s.endObject();
 }
 
 /// Whatever sits inside a placeable, by its own node type.
-fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression) std.Io.Writer.Error!void {
+fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression, options: Options) std.Io.Writer.Error!void {
     switch (expression.*) {
         .string_literal => |l| {
             try s.beginObject();
@@ -354,43 +396,43 @@ fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression) st
             try s.beginObject();
             try field(s, "type", "VariableReference");
             try s.objectField("id");
-            try writeIdentifier(s, id);
+            try writeIdentifier(s, id, options);
             try s.endObject();
         },
         .message_reference => |r| {
             try s.beginObject();
             try field(s, "type", "MessageReference");
             try s.objectField("id");
-            try writeIdentifier(s, r.id);
+            try writeIdentifier(s, r.id, options);
             try s.objectField("attribute");
-            if (r.attribute) |a| try writeIdentifier(s, a) else try s.write(null);
+            if (r.attribute) |a| try writeIdentifier(s, a, options) else try s.write(null);
             try s.endObject();
         },
         .term_reference => |r| {
             try s.beginObject();
             try field(s, "type", "TermReference");
             try s.objectField("id");
-            try writeIdentifier(s, r.id);
+            try writeIdentifier(s, r.id, options);
             try s.objectField("attribute");
-            if (r.attribute) |a| try writeIdentifier(s, a) else try s.write(null);
+            if (r.attribute) |a| try writeIdentifier(s, a, options) else try s.write(null);
             try s.objectField("arguments");
-            if (r.arguments) |args| try writeCallArguments(s, args) else try s.write(null);
+            if (r.arguments) |args| try writeCallArguments(s, args, options) else try s.write(null);
             try s.endObject();
         },
         .function_reference => |r| {
             try s.beginObject();
             try field(s, "type", "FunctionReference");
             try s.objectField("id");
-            try writeIdentifier(s, r.id);
+            try writeIdentifier(s, r.id, options);
             try s.objectField("arguments");
-            try writeCallArguments(s, r.arguments);
+            try writeCallArguments(s, r.arguments, options);
             try s.endObject();
         },
         .select_expression => |e| {
             try s.beginObject();
             try field(s, "type", "SelectExpression");
             try s.objectField("selector");
-            try writeExpression(s, e.selector);
+            try writeExpression(s, e.selector, options);
             try s.objectField("variants");
             try s.beginArray();
             for (e.variants) |v| {
@@ -398,7 +440,7 @@ fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression) st
                 try field(s, "type", "Variant");
                 try s.objectField("key");
                 switch (v.key) {
-                    .identifier => |id| try writeIdentifier(s, id),
+                    .identifier => |id| try writeIdentifier(s, id, options),
                     .number => |n| {
                         try s.beginObject();
                         try field(s, "type", "NumberLiteral");
@@ -407,7 +449,7 @@ fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression) st
                     },
                 }
                 try s.objectField("value");
-                try writePattern(s, v.value);
+                try writePattern(s, v.value, options);
                 try s.objectField("default");
                 try s.write(v.default);
                 try s.endObject();
@@ -417,17 +459,17 @@ fn writeExpression(s: *std.json.Stringify, expression: *const ast.Expression) st
         },
         // A placeable nested straight inside another keeps its own wrapper, so
         // that `{ { $x } }` round-trips as the two braces it was written with.
-        .placeable => |inner| try writePlaceable(s, inner),
+        .placeable => |inner| try writePlaceable(s, inner, options),
     }
 }
 
 /// The positional and named arguments of a call.
-fn writeCallArguments(s: *std.json.Stringify, args: ast.CallArguments) std.Io.Writer.Error!void {
+fn writeCallArguments(s: *std.json.Stringify, args: ast.CallArguments, options: Options) std.Io.Writer.Error!void {
     try s.beginObject();
     try field(s, "type", "CallArguments");
     try s.objectField("positional");
     try s.beginArray();
-    for (args.positional) |*a| try writeExpression(s, a);
+    for (args.positional) |*a| try writeExpression(s, a, options);
     try s.endArray();
     try s.objectField("named");
     try s.beginArray();
@@ -435,7 +477,7 @@ fn writeCallArguments(s: *std.json.Stringify, args: ast.CallArguments) std.Io.Wr
         try s.beginObject();
         try field(s, "type", "NamedArgument");
         try s.objectField("name");
-        try writeIdentifier(s, a.name);
+        try writeIdentifier(s, a.name, options);
         try s.objectField("value");
         switch (a.value) {
             .string => |l| {

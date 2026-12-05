@@ -41,16 +41,18 @@
 //!
 //! ## Spans
 //!
-//! Every node in these trees carries one, and they are dropped before
-//! comparing, for the reason written at the top of `src/syntax/json.zig`: this
-//! parser counts bytes and `fluent-syntax` counts UTF-16 code units, so the
-//! two disagree about every offset after the first non-ASCII character.
+//! Every node in these trees carries one. This parser records them only on
+//! the nodes a tool reporting a problem needs to point at -- identifiers,
+//! messages, terms, attributes, comments and junk -- along with the point
+//! each annotation gives up at, so the spans on every other node are dropped
+//! before comparing and the rest are checked.
 //!
-//! Annotations are the exception. Where the parser gave up is worth checking,
-//! it is a single point rather than a range, and there are few enough of them
-//! -- 89 in the whole corpus -- to convert: the expected offset is counted
-//! forward through the fixture's own text as UTF-16 and turned into the byte
-//! offset this parser would report.
+//! They are checked after conversion, for the reason written at the top of
+//! `src/syntax/json.zig`: this parser counts bytes and `fluent-syntax` counts
+//! UTF-16 code units, so the two disagree about every offset after the first
+//! non-ASCII character. The expected offset is counted forward through the
+//! fixture's own text as UTF-16 and turned into the byte offset this parser
+//! would report.
 
 const std = @import("std");
 
@@ -191,7 +193,7 @@ fn matches(gpa: std.mem.Allocator, source: []const u8, expected_text: []const u8
 
     var produced: std.Io.Writer.Allocating = .init(gpa);
     defer produced.deinit();
-    try fluent.syntax.writeJson(resource, &produced.writer, .{ .annotations = true });
+    try fluent.syntax.writeJson(resource, &produced.writer, .{ .annotations = true, .spans = true });
 
     var expected = try std.json.parseFromSlice(std.json.Value, gpa, expected_text, .{});
     defer expected.deinit();
@@ -219,7 +221,7 @@ fn checkFixture(
 
     var produced: std.Io.Writer.Allocating = .init(gpa);
     defer produced.deinit();
-    try fluent.syntax.writeJson(resource, &produced.writer, .{ .annotations = true });
+    try fluent.syntax.writeJson(resource, &produced.writer, .{ .annotations = true, .spans = true });
 
     var expected = try std.json.parseFromSlice(std.json.Value, gpa, expected_text, .{});
     defer expected.deinit();
@@ -231,18 +233,34 @@ fn checkFixture(
     return error.TreeMismatch;
 }
 
+/// The node types this parser records a span on.
+const spanned = [_][]const u8{
+    "Annotation",
+    "Identifier",
+    "Message",
+    "Term",
+    "Attribute",
+    "Comment",
+    "GroupComment",
+    "ResourceComment",
+    "Junk",
+};
+
 /// Make a reference tree comparable: drop the spans this writer does not
 /// produce, and put the ones it does into the units it produces them in.
 fn normalize(value: *std.json.Value, source: []const u8) void {
     switch (value.*) {
         .array => |*array| for (array.items) |*item| normalize(item, source),
         .object => |*object| {
-            const is_annotation = if (object.get("type")) |t|
-                t == .string and std.mem.eql(u8, t.string, "Annotation")
-            else
-                false;
+            const keeps_span = if (object.get("type")) |t| blk: {
+                if (t != .string) break :blk false;
+                for (spanned) |name| {
+                    if (std.mem.eql(u8, t.string, name)) break :blk true;
+                }
+                break :blk false;
+            } else false;
 
-            if (is_annotation) {
+            if (keeps_span) {
                 if (object.getPtr("span")) |span| {
                     if (span.object.getPtr("start")) |start| {
                         start.* = .{ .integer = @intCast(byteOffset(source, start.integer)) };

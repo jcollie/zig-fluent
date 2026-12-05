@@ -155,10 +155,17 @@ fn roundTripProperty(input: []const u8) !void {
 /// unusable in a commit hook -- and dropping junk is exactly where that could
 /// go wrong, because a `#` comment binds to whatever sits directly beneath it
 /// and deleting a broken entry moves the entry that a comment belongs to.
+///
+/// Both hold with and without `blank_lines`, which is how `fluent fmt` runs it.
 fn formatterProperty(resource: fluent.syntax.Resource) !void {
+    try formatterPropertyWith(resource, .{});
+    try formatterPropertyWith(resource, .{ .blank_lines = true });
+}
+
+fn formatterPropertyWith(resource: fluent.syntax.Resource, options: fluent.syntax.SerializeOptions) !void {
     var once: std.Io.Writer.Allocating = .init(backing);
     defer once.deinit();
-    fluent.syntax.serialize(resource, &once.writer, .{}) catch return error.OutOfMemory;
+    fluent.syntax.serialize(resource, &once.writer, options) catch return error.OutOfMemory;
 
     var reparsed = try fluent.syntax.parse(backing, once.written());
     defer reparsed.deinit();
@@ -170,7 +177,7 @@ fn formatterProperty(resource: fluent.syntax.Resource) !void {
 
     var twice: std.Io.Writer.Allocating = .init(backing);
     defer twice.deinit();
-    fluent.syntax.serialize(reparsed, &twice.writer, .{}) catch return error.OutOfMemory;
+    fluent.syntax.serialize(reparsed, &twice.writer, options) catch return error.OutOfMemory;
 
     // The first pass is the one that drops the junk, and dropping it can move
     // a comment, so it is exempt: from there on it is a fixed point.

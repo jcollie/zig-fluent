@@ -1,0 +1,391 @@
+// SPDX-FileCopyrightText: © 2026 Jeffrey C. Ollie <jeff@ocjtech.us>
+// SPDX-License-Identifier: MIT
+
+// Runs of `fluent` and what each must print and exit with. `zig build test`
+// runs every one of them from this directory. Regenerate an expectation by
+// running the command here and reading the output before pasting it in.
+
+.{
+    .{
+        .name = "check a clean file",
+        .args = .{ "check", "--locale", "en", "clean" },
+        .exit = 0,
+        .stdout = "",
+    },
+    .{
+        .name = "check one of everything",
+        .args = .{ "check", "broken.ftl" },
+        .exit = 1,
+        .stdout =
+        \\broken.ftl:3:2: warning[unused-term]: term -unused is never used
+        \\broken.ftl:4:2: warning[unused-term]: term -brand is never used
+        \\broken.ftl:7:1: error[E0003]: Expected token: "}"
+        \\broken.ftl:7:27: error[unknown-term]: unknown term: -brnad
+        \\broken.ftl:8:1: error[duplicate-message]: message goodbye is already defined; this one is ignored
+        \\broken.ftl:7:1: note: first defined here; this definition is the one that is used
+        \\broken.ftl:11:10: error[no-value]: message dialog has attributes but no value to show
+        \\broken.ftl:9:1: note: dialog is defined here
+        \\broken.ftl:12:18: error[unknown-attribute]: message dialog has no attribute label
+        \\broken.ftl:9:1: note: dialog is defined here
+        \\broken.ftl:13:10: error[cyclic-reference]: cyclic reference: loop -> loop
+        \\broken.ftl:14:10: error[unknown-function]: unknown function: BYTES() (declare one the application adds with --function BYTES)
+        \\broken.ftl:15:1: warning[empty-value]: message blank is empty
+        \\7 errors, 3 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "check, as JSON",
+        .args = .{ "check", "--format=json", "broken.ftl" },
+        .exit = 1,
+        .stdout =
+        \\{
+        \\  "diagnostics": [
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 3,
+        \\      "column": 2,
+        \\      "offset": 49,
+        \\      "severity": "warning",
+        \\      "code": "unused-term",
+        \\      "message": "term -unused is never used",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 4,
+        \\      "column": 2,
+        \\      "offset": 81,
+        \\      "severity": "warning",
+        \\      "code": "unused-term",
+        \\      "message": "term -brand is never used",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 7,
+        \\      "column": 1,
+        \\      "offset": 124,
+        \\      "severity": "error",
+        \\      "code": "E0003",
+        \\      "message": "Expected token: \"}\"",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 7,
+        \\      "column": 27,
+        \\      "offset": 150,
+        \\      "severity": "error",
+        \\      "code": "unknown-term",
+        \\      "message": "unknown term: -brnad",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 8,
+        \\      "column": 1,
+        \\      "offset": 158,
+        \\      "severity": "error",
+        \\      "code": "duplicate-message",
+        \\      "message": "message goodbye is already defined; this one is ignored",
+        \\      "notes": [
+        \\        {
+        \\          "path": "broken.ftl",
+        \\          "line": 7,
+        \\          "column": 1,
+        \\          "offset": 124,
+        \\          "message": "first defined here; this definition is the one that is used"
+        \\        }
+        \\      ]
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 11,
+        \\      "column": 10,
+        \\      "offset": 225,
+        \\      "severity": "error",
+        \\      "code": "no-value",
+        \\      "message": "message dialog has attributes but no value to show",
+        \\      "notes": [
+        \\        {
+        \\          "path": "broken.ftl",
+        \\          "line": 9,
+        \\          "column": 1,
+        \\          "offset": 185,
+        \\          "message": "dialog is defined here"
+        \\        }
+        \\      ]
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 12,
+        \\      "column": 18,
+        \\      "offset": 251,
+        \\      "severity": "error",
+        \\      "code": "unknown-attribute",
+        \\      "message": "message dialog has no attribute label",
+        \\      "notes": [
+        \\        {
+        \\          "path": "broken.ftl",
+        \\          "line": 9,
+        \\          "column": 1,
+        \\          "offset": 185,
+        \\          "message": "dialog is defined here"
+        \\        }
+        \\      ]
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 13,
+        \\      "column": 10,
+        \\      "offset": 268,
+        \\      "severity": "error",
+        \\      "code": "cyclic-reference",
+        \\      "message": "cyclic reference: loop -> loop",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 14,
+        \\      "column": 10,
+        \\      "offset": 284,
+        \\      "severity": "error",
+        \\      "code": "unknown-function",
+        \\      "message": "unknown function: BYTES() (declare one the application adds with --function BYTES)",
+        \\      "notes": []
+        \\    },
+        \\    {
+        \\      "path": "broken.ftl",
+        \\      "line": 15,
+        \\      "column": 1,
+        \\      "offset": 296,
+        \\      "severity": "warning",
+        \\      "code": "empty-value",
+        \\      "message": "message blank is empty",
+        \\      "notes": []
+        \\    }
+        \\  ],
+        \\  "errors": 7,
+        \\  "warnings": 3
+        \\}
+        \\
+        ,
+    },
+    .{
+        .name = "check, ignoring codes",
+        .args = .{ "check", "--ignore", "E0003", "--ignore=unknown-term", "--ignore", "unused-term", "--function", "BYTES", "--ignore", "duplicate-message", "--ignore", "no-value", "--ignore", "unknown-attribute", "--ignore", "cyclic-reference", "broken.ftl" },
+        .exit = 0,
+        .stdout =
+        \\broken.ftl:15:1: warning[empty-value]: message blank is empty
+        \\0 errors, 1 warning
+        \\
+        ,
+    },
+    .{
+        .name = "check, warnings only",
+        .args = .{ "check", "--ignore", "E0003", "--ignore=unknown-term", "--function", "BYTES", "--ignore", "duplicate-message", "--ignore", "no-value", "--ignore", "unknown-attribute", "--ignore", "cyclic-reference", "broken.ftl" },
+        .exit = 0,
+        .stdout =
+        \\broken.ftl:3:2: warning[unused-term]: term -unused is never used
+        \\broken.ftl:4:2: warning[unused-term]: term -brand is never used
+        \\broken.ftl:15:1: warning[empty-value]: message blank is empty
+        \\0 errors, 3 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "check, warnings only, strict",
+        .args = .{ "check", "--strict", "--ignore", "E0003", "--ignore=unknown-term", "--function", "BYTES", "--ignore", "duplicate-message", "--ignore", "no-value", "--ignore", "unknown-attribute", "--ignore", "cyclic-reference", "broken.ftl" },
+        .exit = 1,
+        .stdout =
+        \\broken.ftl:3:2: warning[unused-term]: term -unused is never used
+        \\broken.ftl:4:2: warning[unused-term]: term -brand is never used
+        \\broken.ftl:15:1: warning[empty-value]: message blank is empty
+        \\0 errors, 3 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "check plurals in English",
+        .args = .{ "check", "--locale", "en", "plurals.ftl" },
+        .exit = 1,
+        .stdout =
+        \\plurals.ftl:4:10: error[invalid-plural-category]: en has no cardinal plural category few; this variant is never chosen for a number
+        \\1 error, 0 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "check plurals in Polish, pedantically",
+        .args = .{ "check", "--locale", "pl", "--pedantic", "plurals.ftl" },
+        .exit = 1,
+        .stdout =
+        \\plurals.ftl:3:10: warning[missing-plural-category]: no variant for the cardinal plural category many, which pl uses; the default variant is shown instead
+        \\plurals.ftl:9:10: error[invalid-plural-category]: pl has no ordinal plural category one; this variant is never chosen for a number
+        \\plurals.ftl:10:10: error[invalid-plural-category]: pl has no ordinal plural category two; this variant is never chosen for a number
+        \\plurals.ftl:11:10: error[invalid-plural-category]: pl has no ordinal plural category few; this variant is never chosen for a number
+        \\3 errors, 1 warning
+        \\
+        ,
+    },
+    .{
+        .name = "check plurals with no locale",
+        .args = .{ "check", "plurals.ftl" },
+        .exit = 0,
+        .stdout =
+        \\plurals.ftl: note: plural categories not checked: no locale could be inferred from the path; pass --locale
+        \\
+        ,
+    },
+    .{
+        .name = "compare directories",
+        .args = .{ "compare", "--reference", "locales/en-US", "locales/fi" },
+        .exit = 1,
+        .stdout =
+        \\locales/fi/extra.ftl: warning[obsolete-file]: the reference has no file extra.ftl
+        \\locales/fi/main.ftl: error[missing-message]: message save is missing
+        \\locales/en-US/main.ftl:7:1: note: the reference defines it here
+        \\locales/fi/extra.ftl:1:1: note: the translation defines it in another file, which a program loading this one does not see
+        \\locales/fi/main.ftl:2:2: warning[unused-term]: term -brand-genitive is never used
+        \\locales/fi/main.ftl:5:1: warning[dropped-variable]: shared does not use $count, which the reference does
+        \\locales/en-US/main.ftl:6:1: note: the reference defines it here
+        \\locales/fi/main.ftl:5:29: error[unknown-variable]: shared uses $kount, which the reference never does, so the program will not pass it
+        \\locales/en-US/main.ftl:6:1: note: the reference defines it here
+        \\locales/fi/main.ftl:6:1: warning[obsolete-message]: message old is not in the reference
+        \\locales/fi/prefs.ftl: error[missing-file]: file is missing
+        \\locales/en-US/prefs.ftl: note: the reference has it here
+        \\3 errors, 4 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "compare files",
+        .args = .{ "compare", "--reference", "locales/en-US/main.ftl", "locales/fi/main.ftl", "locales/fi/extra.ftl" },
+        .exit = 1,
+        .stdout =
+        \\locales/fi/main.ftl:2:2: warning[unused-term]: term -brand-genitive is never used
+        \\locales/fi/main.ftl:5:1: warning[dropped-variable]: shared does not use $count, which the reference does
+        \\locales/en-US/main.ftl:6:1: note: the reference defines it here
+        \\locales/fi/main.ftl:5:29: error[unknown-variable]: shared uses $kount, which the reference never does, so the program will not pass it
+        \\locales/en-US/main.ftl:6:1: note: the reference defines it here
+        \\locales/fi/main.ftl:6:1: warning[obsolete-message]: message old is not in the reference
+        \\1 error, 3 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "stats",
+        .args = .{ "stats", "--reference", "locales/en-US", "locales/fi", "locales/en-US" },
+        .exit = 0,
+        .stdout =
+        \\translation    translated  missing  obsolete  untranslated  complete
+        \\locales/en-US           4        0         0             4    100.0%
+        \\locales/fi              2        2         2             1     50.0%
+        \\4 messages in the reference
+        \\
+        ,
+    },
+    .{
+        .name = "stats, as JSON",
+        .args = .{ "stats", "--format=json", "--reference", "locales/en-US", "locales/fi" },
+        .exit = 0,
+        .stdout =
+        \\{
+        \\  "reference": "locales/en-US",
+        \\  "total": 4,
+        \\  "translations": [
+        \\    {
+        \\      "path": "locales/fi",
+        \\      "locale": "fi",
+        \\      "translated": 2,
+        \\      "missing": 2,
+        \\      "obsolete": 2,
+        \\      "untranslated": 1,
+        \\      "complete": 50
+        \\    }
+        \\  ]
+        \\}
+        \\
+        ,
+    },
+    .{
+        .name = "fmt --check",
+        .args = .{ "fmt", "--check", "unformatted.ftl", "locales/en-US/prefs.ftl" },
+        .exit = 1,
+        .stdout =
+        \\unformatted.ftl
+        \\
+        ,
+    },
+    .{
+        .name = "fmt from standard input",
+        .args = .{ "fmt", "-" },
+        .stdin = "hello   =    Hi\n\n\nbye = { $n ->\n *[other] Bye\n }\n",
+        .exit = 0,
+        .stdout =
+        \\hello = Hi
+        \\
+        \\bye =
+        \\    { $n ->
+        \\       *[other] Bye
+        \\    }
+        \\
+        ,
+    },
+    .{
+        .name = "fmt refuses junk",
+        .args = .{ "fmt", "-" },
+        .stdin = "a = { b\n",
+        .exit = 1,
+        .stdout = "",
+        .stderr =
+        \\<stdin>:2:1: error[E0003]: Expected token: "}"
+        \\1 error, 0 warnings
+        \\
+        ,
+    },
+    .{
+        .name = "a file that is not there",
+        .args = .{ "check", "nope.ftl" },
+        .exit = 2,
+        .stdout = "",
+        .stderr =
+        \\fluent: nope.ftl: no such file or directory
+        \\
+        ,
+    },
+    .{
+        .name = "an unknown command",
+        .args = .{"frob"},
+        .exit = 2,
+        .stdout = "",
+        .stderr =
+        \\fluent: unknown command: frob
+        \\Run `fluent --help` for usage.
+        \\
+        ,
+    },
+    .{
+        .name = "an unknown code",
+        .args = .{ "check", "--ignore", "E9999", "clean" },
+        .exit = 2,
+        .stdout = "",
+        .stderr =
+        \\fluent: unknown code: E9999
+        \\Run `fluent --help` for usage.
+        \\
+        ,
+    },
+    .{
+        .name = "compare without a reference",
+        .args = .{ "compare", "locales/fi" },
+        .exit = 2,
+        .stdout = "",
+        .stderr =
+        \\fluent: compare needs --reference
+        \\Run `fluent --help` for usage.
+        \\
+        ,
+    },
+}

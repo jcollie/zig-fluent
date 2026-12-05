@@ -27,10 +27,29 @@ const errors = @import("errors.zig");
 pub const Annotation = errors.Annotation;
 pub const Code = errors.Code;
 
+/// Where a node was written: a half-open range of byte offsets into
+/// `Resource.source`.
+///
+/// Bytes, not the UTF-16 code units `fluent-syntax` counts in, so the two
+/// agree only up to the first non-ASCII character. A tree built by hand
+/// rather than parsed has every span at zero, which is why each node defaults
+/// its span rather than requiring one.
+pub const Span = struct {
+    start: usize = 0,
+    end: usize = 0,
+
+    /// The text the span covers.
+    pub fn slice(self: Span, source: []const u8) []const u8 {
+        return source[self.start..self.end];
+    }
+};
+
 /// An identifier: a message name, a term name, an attribute name, a variable
 /// name, a function name, or an argument name.
 pub const Identifier = struct {
     name: []const u8,
+    /// The name itself, without the `-`, `$` or `.` written before it.
+    span: Span = .{},
 };
 
 /// A standalone comment, or one attached to a message or a term.
@@ -49,6 +68,7 @@ pub const Comment = struct {
     /// The text with the leading `#`s and the single following space removed,
     /// with the lines of a multi-line comment joined by newlines.
     content: []const u8,
+    span: Span = .{},
 };
 
 /// A translation, addressable by name from the application and from other
@@ -63,6 +83,9 @@ pub const Message = struct {
     /// The `#` comment written directly above, if there was one. It is
     /// attached to the message rather than standing alone in the body.
     comment: ?Comment,
+    /// From the start of the attached comment, if there is one, to the end of
+    /// the last attribute -- as `fluent-syntax` measures it.
+    span: Span = .{},
 };
 
 /// A translation addressable only from other translations.
@@ -76,12 +99,16 @@ pub const Term = struct {
     value: Pattern,
     attributes: []const Attribute,
     comment: ?Comment,
+    /// Measured as a `Message`'s is.
+    span: Span = .{},
 };
 
 /// A named sub-translation of a message or a term, written `.name = value`.
 pub const Attribute = struct {
     id: Identifier,
     value: Pattern,
+    /// From the `.` to the end of the value.
+    span: Span = .{},
 };
 
 /// The value of a message, term, attribute or variant: text with holes in it.
@@ -342,6 +369,7 @@ pub const VariantKey = union(enum) {
 pub const Junk = struct {
     content: []const u8,
     annotations: []const Annotation,
+    span: Span = .{},
 };
 
 pub const Entry = union(enum) {

@@ -1,0 +1,2 @@
+prefs = Preferences
+    .accesskey = P

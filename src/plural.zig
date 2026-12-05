@@ -327,6 +327,40 @@ test select {
     try testing.expectEqual(Category.other, select(&Locale.root, .cardinal, .fromDecimal("1")));
 }
 
+/// The categories `locale` uses, or null if CLDR has no rules for it.
+///
+/// `other` is always among them. Null is not the same as `{other}`: a
+/// language whose numbers are never inflected -- Japanese -- has rules and
+/// uses only `other`, where a tag CLDR does not know at all has no answer,
+/// and a linter has to tell the two apart before calling `[one]` a mistake.
+pub fn categories(locale: *const Locale, kind: Kind) ?std.EnumSet(Category) {
+    const table = switch (kind) {
+        .cardinal => data.cardinal,
+        .ordinal => data.ordinal,
+    };
+    const index = locale.lookup(table.keys) orelse return null;
+    var set: std.EnumSet(Category) = .initOne(.other);
+    for (table.rules[index]) |rule| set.insert(rule.category);
+    return set;
+}
+
+test categories {
+    const en = try Locale.parse("en-US");
+    const cardinal = categories(&en, .cardinal).?;
+    try testing.expect(cardinal.contains(.one));
+    try testing.expect(cardinal.contains(.other));
+    try testing.expect(!cardinal.contains(.few));
+    try testing.expect(categories(&en, .ordinal).?.contains(.few));
+
+    const pl = try Locale.parse("pl");
+    try testing.expectEqual(@as(usize, 4), categories(&pl, .cardinal).?.count());
+
+    const ja = try Locale.parse("ja");
+    try testing.expectEqual(@as(usize, 1), categories(&ja, .cardinal).?.count());
+
+    try testing.expectEqual(@as(?std.EnumSet(Category), null), categories(&(try Locale.parse("zz")), .cardinal));
+}
+
 /// Apply a rule set. The rules are tried in order and the first whose
 /// condition holds wins, so a generated table must keep CLDR's order.
 pub fn selectFrom(rules: RuleSet, operands: Operands) Category {

@@ -103,6 +103,12 @@ resolver. Alongside the parser there is a serializer, which writes Fluent's
 canonical formatting and so doubles as a formatter, and a JSON writer that emits
 Fluent's interchange AST for tools written against `fluent-syntax`.
 
+Identifiers, messages, terms, attributes, comments and junk each record a
+`span`: the byte range of the source they were parsed from, which is what a tool
+reporting a problem needs in order to point at it. The JSON writer includes the
+spans when `.spans = true` is passed, in `fluent-syntax`'s shape but counted in
+bytes rather than UTF-16 code units.
+
 ## Using it from C
 
 `zig build` produces `libfluent.a`, `libfluent.so`, a hand-written
@@ -166,6 +172,135 @@ decision rather than this library's, in C exactly as in Zig. **Time zones**
 would mean handing C a parsed TZif, which belongs to `zig-datetime`; dates are
 read in UTC. **Custom functions** need a Zig callback. `include/fluent.h` says
 the same, since it is the file a C programmer will actually read.
+
+## Checking translations: the `fluent` tool
+
+`zig build` also installs `fluent`, a command-line tool for the people who
+write and ship `.ftl` files, whatever language their program is in. It does
+for Fluent roughly what `msgfmt --check` and `msgcmp` do for gettext.
+
+```console
+$ fluent check locales/fi                           # would these load cleanly?
+$ fluent compare --reference locales/en-US locales/fi   # what is missing or stale?
+$ fluent stats --reference locales/en-US locales/*  # how far has each got?
+$ fluent fmt locales/fi                             # rewrite in canonical layout
+```
+
+A path may be a file or a directory, which is searched for `.ftl` files. `zig
+build run -- check …` runs it without installing anything.
+
+**`check`** treats the files it is given as one bundle, the way a program that
+loads them together sees them, and reports what loading them would quietly
+lose. Loading Fluent never fails, so the question is not whether the files load
+but what goes missing when they do: an entry that does not parse is skipped, a
+name defined twice keeps its first definition, and a reference to something
+that is not there shows up as `{name}` in front of a user.
+
+**`compare`** checks a translation against the *reference*, the translation the
+others are made from. It runs `check` on both first, so that a broken entry in
+the reference shows up as that rather than as a list of messages the
+translation is supposedly missing. Messages and their attributes are compared,
+along with the variables each one uses. Terms are not compared: a term belongs
+to its own translation, and one language needing `-brand-genitive` where
+another does not is what terms are for. Given two directories, files are paired
+by their path inside each, because a program usually loads particular files for
+particular screens: a message that moved from `main.ftl` to `prefs.ftl` is
+missing wherever `main.ftl` is loaded alone, and the report says where it went.
+Given files, each side is compared as one bundle.
+
+**`stats`** prints one row per translation: how many of the reference's
+messages it has, how many are missing, how many it has that the reference does
+not, and how many read exactly as the reference does. That last count is a
+hint, not a fault, since a brand name is the same in every language. `stats`
+exits with 0 however incomplete a translation is; `compare` is the command that
+fails a build.
+
+**`fmt`** rewrites files in Fluent's canonical layout, or with `--check` lists
+the ones it would change. The layout is the one `fluent-syntax` writes, except
+that a blank line between two entries is kept, since that is how translators
+group related messages; several in a row become one. `fluent fmt -` formats standard input to standard
+output. A file containing an entry that does not parse is refused rather than
+formatted, and the parse errors are reported instead: reformatting around text
+the parser could not read is how a translation gets quietly damaged.
+
+### Output
+
+Diagnostics are printed the way a C compiler prints them, so editors and CI
+annotators can link them to the source:
+
+```text
+locales/fi/main.ftl:5:29: error[unknown-variable]: shared uses $kount, which the reference never does, so the program will not pass it
+locales/en-US/main.ftl:6:1: note: the reference defines it here
+1 error, 0 warnings
+```
+
+Columns count characters rather than bytes. `--format=json` writes the same
+diagnostics as one JSON document, with the byte offset as well as the line and
+column, and `stats --format=json` writes the table.
+
+The exit status is 0 when nothing is wrong, 1 when there is an error (or a
+warning, under `--strict`, or a file `fmt --check` would change), and 2 when the
+tool could not do what it was asked, such as reading a file.
+
+### Options
+
+| option | meaning |
+|---|---|
+| `--format=gcc\|json` | how diagnostics are written |
+| `--strict` | fail on warnings as well as errors |
+| `--pedantic` | also report `missing-plural-category` |
+| `--ignore CODE` | do not report `CODE`; may be repeated |
+| `--function NAME` | a function the application adds to its bundles, so calling it is not `unknown-function`; may be repeated |
+| `--locale TAG` | the translation's language, for the plural checks |
+| `--reference PATH` | the reference, for `compare` and `stats` |
+| `--check` | with `fmt`, change nothing and list what would change |
+
+The plural checks need to know the language. Without `--locale`, it is taken
+from the path: a directory named `fi`, a file named `fi.ftl`, or a file inside a
+directory named `fi`. Only a name CLDR has plural rules for is accepted, so
+`locales/` and `main.ftl` are not mistaken for languages. If no language can be
+found, the plural checks are skipped and a note says so.
+
+Diagnostics can only be silenced from the command line. Comments in the files
+that switch a check off would be edited by translators, and tend to spread.
+
+### Diagnostic codes
+
+Parse errors are reported by the codes Fluent itself gives them, `E0001` to
+`E0029`, worded as `fluent-syntax` words them, so a translator searching for one
+finds the explanation the rest of the Fluent tooling gives. Everything else has
+a name:
+
+| code | severity | command | meaning |
+|---|---|---|---|
+| `E0001`–`E0029` | error | all | an entry does not parse, and a program loading the file skips it |
+| `duplicate-message` | error | check | a message name defined a second time; the first definition is the one used |
+| `duplicate-term` | error | check | likewise, for a term |
+| `unknown-message` | error | check | `{ name }` refers to a message the bundle does not have |
+| `unknown-term` | error | check | `{ -name }` refers to a term the bundle does not have |
+| `unknown-attribute` | error | check | `{ name.attr }` refers to an attribute the message or term does not have |
+| `unknown-function` | error | check | a call to a function that is neither built in nor declared with `--function` |
+| `cyclic-reference` | error | check | a pattern refers back to itself, directly or through others |
+| `no-value` | error | check | `{ name }` refers to a message that has attributes but no value to show |
+| `invalid-plural-category` | error | check | a variant like `[few]` in a select on a number, in a language with no such category, so it is never chosen |
+| `unused-term` | warning | check | a term nothing refers to |
+| `empty-value` | warning | check | a message or attribute whose text is empty or only whitespace |
+| `missing-plural-category` | warning | check, with `--pedantic` | the language has a plural category the select has no variant for, so the default variant is shown |
+| `missing-file` | error | compare | the reference has a file the translation does not |
+| `missing-message` | error | compare | the reference has a message the translation does not |
+| `missing-attribute` | error | compare | the reference's message has an attribute the translation's does not |
+| `missing-value` | error | compare | the reference's message has a value and the translation's has only attributes |
+| `unknown-variable` | error | compare | the translation uses a variable the reference never does, so the program will not pass it |
+| `obsolete-file` | warning | compare | the translation has a file the reference does not |
+| `obsolete-message` | warning | compare | the translation has a message the reference does not |
+| `obsolete-attribute` | warning | compare | the translation's message has an attribute the reference's does not |
+| `obsolete-value` | warning | compare | the translation's message has a value where the reference's has only attributes |
+| `dropped-variable` | warning | compare | the reference uses a variable the translation does not, which is sometimes deliberate |
+
+A variable counts as used if it is a selector, and if it is used by a message
+the pattern refers to, since a message reference shares its caller's arguments.
+Arguments written in a term call do not count: a term sees only the named
+arguments given at the call, and those are literals.
 
 ## Examples
 
@@ -640,11 +775,16 @@ $ zig build test --summary all     # unit, round-trip, fuzz seeds
 $ zig build conformance            # the three external corpora, in conformance/
 $ zig build c                      # just the C library, header and .pc file
 $ zig build check                  # compile everything without running it
+$ zig build run -- check FILE      # the command-line tool
 $ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
 $ zig build docs-serve             # read the API documentation at :8000
 $ zig build fuzz --fuzz            # Zig's fuzzer, with a web interface
 $ zig build fuzz-run -- --seconds 60
 ```
+
+`zig build test` also runs the command-line tool over the fixtures in
+`tests/cli/`, checking what each run prints and the status it exits with against
+`tests/cli/cases.zon`.
 
 `zig build test` also compiles `tests/c_api.c` with a C compiler against the
 installed header and links it against the static library, which is what catches

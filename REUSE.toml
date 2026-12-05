@@ -20,3 +20,11 @@ path = "src/cldr/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "© 1991-2026 Unicode, Inc."
 SPDX-License-Identifier = "Unicode-3.0"
+
+# The command-line tool's fixtures. A header would be part of what the tool
+# reads, and would move every line number its expected output reports.
+[[annotations]]
+path = "tests/cli/**.ftl"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "© 2026 Jeffrey C. Ollie <jeff@ocjtech.us>"
+SPDX-License-Identifier = "MIT"
