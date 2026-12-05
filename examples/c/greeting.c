@@ -13,10 +13,8 @@
  *     `LC_MESSAGES` and `LANG`, which are not language tags; Windows and macOS
  *     answer with an API instead. `fluent_preferred_locales` asks whichever is
  *     running, so this program has no environment handling of its own.
- *  2. **What do we have?** One bundle per translation, and a negotiation
- *     between what was asked for and what was shipped. That negotiation is
- *     written out below, because it is the application's decision rather than
- *     the library's -- see the comment on `negotiate`.
+ *  2. **What do we have?** One bundle per translation, and
+ *     `fluent_negotiate` to choose between them.
  *  3. **Say it.** `fluent_bundle_format`, with the arguments the message needs.
  *
  * Everything grammatical stays inside the `.ftl` files. This program passes a
@@ -117,87 +115,25 @@ fail:
 /* -- what we have --------------------------------------------------------- */
 
 /*
- * Whether two canonical tags name the same language.
+ * The index of the bundle that best serves the locales the user asked for.
  *
- * A tag out of `fluent_tag_parse` is canonical -- language lowercase, script
- * title case, region uppercase, hyphens throughout -- so the language is
- * everything up to the first hyphen and a plain comparison is enough. No
- * locale library is needed to do this, which is the point: what comes back is
- * a string, and the application is free to treat it as one.
- */
-static size_t language_len(const char *tag)
-{
-	const char *hyphen = strchr(tag, '-');
-	return hyphen == NULL ? strlen(tag) : (size_t)(hyphen - tag);
-}
-
-static bool same_language(const char *have, const char *want)
-{
-	size_t len = language_len(have);
-	return len == language_len(want) && strncmp(have, want, len) == 0;
-}
-
-/* The script subtag, or NULL when the tag does not state one. */
-static const char *script_of(const char *tag)
-{
-	const char *rest = strchr(tag, '-');
-	if (rest == NULL) return NULL;
-	rest += 1;
-
-	/* A four-letter subtag in this position is a script; a two-letter or
-	 * three-digit one is a region, and there is then no script. */
-	size_t len = language_len(rest); /* the next subtag, by the same rule */
-	return len == 4 ? rest : NULL;
-}
-
-/* Whether two tags name the same script, counting "unstated" as agreeing. */
-static bool scripts_agree(const char *a, const char *b)
-{
-	const char *left = script_of(a);
-	const char *right = script_of(b);
-	if (left == NULL || right == NULL) return true;
-	return strncmp(left, right, 4) == 0;
-}
-
-/* Whether `have` serves `want` at a given level of exactness. */
-static bool matches(const char *have, const char *want, int pass)
-{
-	if (!same_language(have, want)) return false;
-	switch (pass) {
-	case 0: return strcmp(have, want) == 0;
-	case 1: return scripts_agree(have, want);
-	default: return true;
-	}
-}
-
-/*
- * The bundle that best serves the locales the user asked for.
- *
- * This is the part the library deliberately does not do for you: how much of a
- * mismatch to tolerate, and what to fall back to, is a product decision rather
- * than a fact about locales. What is here is one reasonable answer, and it is
- * the same one `examples/greeting.zig` gives.
- *
- * Each requested locale is tried in turn, and for each one the bundles are
- * searched for the closest match: the same tag, then the same language and
- * script, then merely the same language. Asking in that order matters --
- * somebody who asks for `fr` before `en` should get French even though an
- * `en-US` bundle exists and is a better match for nothing they said.
- *
- * When nothing matches, the first bundle. It is the source locale, its
+ * `fluent_negotiate` does the matching and returns a whole fallback chain,
+ * best first; this program formats with one bundle, so it takes the head.
+ * When nothing matches, that is the first bundle: the source locale, whose
  * translation is by construction complete, and printing English is a better
  * outcome than printing message names.
  */
 static size_t negotiate(fluent_bundle *const *bundles, const fluent_tag *requested,
 			size_t requested_len)
 {
-	for (size_t i = 0; i < requested_len; i += 1)
-		for (int pass = 0; pass < 3; pass += 1)
-			for (size_t b = 0; b < CATALOG_LEN; b += 1)
-				if (matches(fluent_bundle_locale(bundles[b]),
-					    requested[i].text, pass))
-					return b;
-	return 0;
+	fluent_tag have[CATALOG_LEN];
+	for (size_t b = 0; b < CATALOG_LEN; b += 1)
+		if (!fluent_tag_parse(fluent_bundle_locale(bundles[b]), &have[b]))
+			have[b].text[0] = '\0';
+
+	size_t best;
+	fluent_negotiate(requested, requested_len, have, CATALOG_LEN, 0, &best, 1);
+	return best;
 }
 
 /* -- say it --------------------------------------------------------------- */

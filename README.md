@@ -243,12 +243,19 @@ fluent_tag wanted[8];
 size_t count = fluent_preferred_locales(wanted, 8);
 ```
 
-Three things are Zig-only. **Locale negotiation** — `fluent.negotiate`,
-choosing which of the translations you shipped best serves what was asked for
-— has no C binding yet, so a C program compares the tags itself, as
-`examples/common/catalog.c` does. **Time zones**
-would mean handing C a parsed TZif, which belongs to `zig-datetime`; dates are
-read in UTC. **Custom functions** need a Zig callback. `include/fluent.h` says
+`fluent_negotiate` then chooses among the translations you shipped, the same
+way [`fluent.negotiate`](#finding-the-users-language) does in Zig, and returns
+indices into your list of tags, best first:
+
+```c
+size_t order[SHIPPED];
+fluent_negotiate(wanted, count, shipped, SHIPPED, 0, order, SHIPPED);
+fluent_bundle *bundle = bundles[order[0]];
+```
+
+Two things are Zig-only. **Time zones** would mean handing C a parsed TZif,
+which belongs to `zig-datetime`; dates are read in UTC. **Custom functions**
+need a Zig callback. `include/fluent.h` says
 the same, since it is the file a C programmer will actually read.
 
 ## Checking translations: the `fluent` tool
@@ -1050,11 +1057,12 @@ it is lazy and only ever fetched for one target. The Win32 declarations are
 copied from [zigwin32](https://github.com/marlersoft/zigwin32), which is
 generated from Microsoft's own metadata, and say which commit they came from.
 
-`zig-datetime` follows the same rule, and declares two dependencies of its
-own, `tzcode` and `tzdata`: the IANA sources its `-Dembed-tzdata` compiles with
-zic, 1.1 MB each.
+`zig-datetime` follows the same rule and declares no dependencies at all. The
+IANA sources its `-Dembed-tzdata` compiles with zic are declared by whichever
+project asks for that, not by `zig-datetime`, so they appear in nothing built
+from this library.
 
-So a clean Nix build of this library fetches three packages and 3.3 MB.
+So a clean Nix build of this library fetches one package and 1.1 MB.
 
 `zig build conformance` adds three more, 7.4 MB for 245 KB of fixtures:
 

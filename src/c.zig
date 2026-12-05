@@ -214,6 +214,86 @@ export fn fluent_locales_from_list(list: [*:0]const u8, out: [*]Tag, cap: usize)
     return found.len;
 }
 
+/// `FLUENT_NO_DEFAULT`: no index to end the chain with.
+const no_default = std.math.maxInt(usize);
+
+export fn fluent_negotiate(
+    requested: [*]const Tag,
+    requested_len: usize,
+    available: [*]const Tag,
+    available_len: usize,
+    default_index: usize,
+    out: [*]usize,
+    cap: usize,
+) usize {
+    const default: ?usize = if (default_index < available_len) default_index else null;
+
+    // The tags are parsed again, since a `fluent_tag` filled in by hand need
+    // not be canonical. Locales are 40 bytes, so the requested list is
+    // bounded on the stack and the shipped one, which is the application's
+    // and could be any length, is allocated.
+    var want_buffer: [max_requested]fluent.Locale = undefined;
+    var wanted: usize = 0;
+    for (requested[0..requested_len]) |*tag| {
+        if (wanted == want_buffer.len) break;
+        want_buffer[wanted] = fluent.Locale.parse(tagText(tag)) catch continue;
+        wanted += 1;
+    }
+
+    // An available tag that does not parse can never match, so it is left out
+    // of what is negotiated over, and `valid` maps the indices that come back
+    // to positions in what C passed.
+    const have = gpa.alloc(fluent.Locale, available_len) catch return onlyDefault(default, out, cap);
+    defer gpa.free(have);
+    const valid = gpa.alloc(usize, available_len) catch return onlyDefault(default, out, cap);
+    defer gpa.free(valid);
+    var valid_len: usize = 0;
+    for (available[0..available_len], 0..) |*tag, index| {
+        have[valid_len] = fluent.Locale.parse(tagText(tag)) catch continue;
+        valid[valid_len] = index;
+        valid_len += 1;
+    }
+
+    const order = gpa.alloc(usize, valid_len) catch return onlyDefault(default, out, cap);
+    defer gpa.free(order);
+    const chain = fluent.negotiate(want_buffer[0..wanted], have[0..valid_len], .{}, order);
+
+    // Back from indices into the parsed tags to indices into what C passed,
+    // then the default if there is room for it.
+    var n: usize = 0;
+    for (chain) |index| {
+        if (n == cap) break;
+        out[n] = valid[index];
+        n += 1;
+    }
+    if (default) |d| {
+        if (n < cap and std.mem.findScalar(usize, out[0..n], d) == null) {
+            out[n] = d;
+            n += 1;
+        }
+    }
+    return n;
+}
+
+/// The most requested locales `fluent_negotiate` looks at. Four times what
+/// `fluent_preferred_locales` is ever asked for.
+const max_requested = 32;
+
+/// What `fluent_negotiate` answers when it could not allocate: the default
+/// alone, which is still somewhere to start.
+fn onlyDefault(default: ?usize, out: [*]usize, cap: usize) usize {
+    const d = default orelse return 0;
+    if (cap == 0) return 0;
+    out[0] = d;
+    return 1;
+}
+
+/// The text of a tag C handed over, up to its NUL or the end of the array.
+fn tagText(tag: *const Tag) []const u8 {
+    const end = std.mem.findScalar(u8, &tag.text, 0) orelse tag.text.len;
+    return tag.text[0..end];
+}
+
 /// `fluent_categories`: one tag per formatting category.
 const Categories = extern struct {
     messages: Tag,
@@ -991,4 +1071,31 @@ test "freeing null is allowed everywhere" {
     fluent_args_free(null);
     fluent_errors_free(null);
     fluent_bundle_free(null);
+}
+
+test "negotiation through the C API" {
+    var requested: [2]Tag = undefined;
+    try testing.expect(fluent_tag_parse("zh-HK", &requested[0]));
+    // Filled in by hand and not canonical, which is parsed again rather than
+    // trusted.
+    requested[1] = .unset;
+    @memcpy(requested[1].text[0..5], "PT_pt");
+
+    var available: [5]Tag = undefined;
+    for ([_][]const u8{ "en-US", "zh-CN", "not a tag", "pt-BR", "zh-TW" }, &available) |text, *slot| {
+        slot.* = .unset;
+        @memcpy(slot.text[0..@min(text.len, tag_max - 1)], text[0..@min(text.len, tag_max - 1)]);
+    }
+
+    var out: [5]usize = undefined;
+    try testing.expectEqualSlices(usize, &.{ 4, 3, 0 }, out[0..fluent_negotiate(&requested, 2, &available, 5, 0, &out, out.len)]);
+    // No default, and no room for more than the best.
+    try testing.expectEqualSlices(usize, &.{4}, out[0..fluent_negotiate(&requested, 2, &available, 5, no_default, &out, 1)]);
+    // Room for one is the best match, default or not.
+    try testing.expectEqualSlices(usize, &.{4}, out[0..fluent_negotiate(&requested, 2, &available, 5, 0, &out, 1)]);
+    // Nothing matched: the default.
+    var japanese: Tag = undefined;
+    try testing.expect(fluent_tag_parse("ja", &japanese));
+    try testing.expectEqualSlices(usize, &.{0}, out[0..fluent_negotiate(@ptrCast(&japanese), 1, &available, 5, 0, &out, 1)]);
+    try testing.expectEqual(@as(usize, 0), fluent_negotiate(&requested, 2, &available, 5, 0, &out, 0));
 }

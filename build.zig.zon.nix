@@ -39,19 +39,11 @@ let
 
   # Every package, by the hash Zig knows it by, as Nix fetches it.
   packages = {
-    "datetime-0.1.1-6-va73ghSQDC0nvrecY7Ed7cVYWirjQjvTn6DZ9D2lim" = fetchZigGit {
+    "datetime-0.2.0-6-va780-SQD89lAOCqX4Ui66e65P4C4EdwDRMvPHh_xq" = fetchZigGit {
       name = "datetime";
       url = "https://git.jcollie.dev/jeff/zig-datetime.git";
-      rev = "614f18dcd46b3521e8e584867e757c86b00552fd";
-      hash = "sha256-0BgqRBtyUb4NhEMHwJQ8STtEGnz/CsJTSOpZypzP0iU=";
-    };
-    "N-V-__8AAIOpDwArTWlivKjXIyxeLWkhCG3-bxprFW6tb094" = fetchurl {
-      url = "https://data.iana.org/time-zones/releases/tzcode2026f.tar.gz";
-      hash = "sha256-WhjaATk2ee8lWSFNxodWP389BWkfb1i3+8AWbz55bNY=";
-    };
-    "N-V-__8AABivFQAnbHKeR2zPOnqTGTh1UamCtvXl06eSEe-C" = fetchurl {
-      url = "https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz";
-      hash = "sha256-AbSpHOxRZ+1IwR6Kt48gSM6teM6UsMr8rQroxaMETT0=";
+      rev = "7c6f2d07e5425377c6e65a5d08fd4ad49c56b8ec";
+      hash = "sha256-+5Pi8CmvHcM3c6nrkg9mBowS+wygfpSht+2h0JLGuKs=";
     };
   };
 

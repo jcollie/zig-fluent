@@ -13,8 +13,8 @@
         // and `cldr/`, so that nothing here -- and nothing generated from
         // here -- carries 139 MB that a consumer of the library never reads.
         .datetime = .{
-            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#614f18dcd46b3521e8e584867e757c86b00552fd",
-            .hash = "datetime-0.1.1-6-va73ghSQDC0nvrecY7Ed7cVYWirjQjvTn6DZ9D2lim",
+            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#7c6f2d07e5425377c6e65a5d08fd4ad49c56b8ec",
+            .hash = "datetime-0.2.0-6-va780-SQD89lAOCqX4Ui66e65P4C4EdwDRMvPHh_xq",
         },
     },
     .paths = .{

@@ -181,70 +181,18 @@ const char *catalog_endonym(const catalog *cat, size_t index)
 
 /* -- negotiation ---------------------------------------------------------- */
 
-/*
- * Whether two canonical tags name the same language.
- *
- * A tag out of `fluent_tag_parse` is canonical -- language lowercase, script
- * title case, region uppercase, hyphens throughout -- so the language is
- * everything up to the first hyphen and a plain comparison is enough. No
- * locale library is needed to do this, which is the point: what comes back is
- * a string, and the application is free to treat it as one.
- */
-static size_t language_len(const char *tag)
-{
-	const char *hyphen = strchr(tag, '-');
-	return hyphen == NULL ? strlen(tag) : (size_t)(hyphen - tag);
-}
-
-static bool same_language(const char *have, const char *want)
-{
-	size_t len = language_len(have);
-	return len == language_len(want) && strncmp(have, want, len) == 0;
-}
-
-/* The script subtag, or NULL when the tag does not state one. */
-static const char *script_of(const char *tag)
-{
-	const char *rest = strchr(tag, '-');
-	if (rest == NULL) return NULL;
-	rest += 1;
-
-	/* A four-letter subtag in this position is a script; a two-letter or
-	 * three-digit one is a region, and there is then no script. */
-	size_t len = language_len(rest); /* the next subtag, by the same rule */
-	return len == 4 ? rest : NULL;
-}
-
-/* Whether two tags name the same script, counting "unstated" as agreeing. */
-static bool scripts_agree(const char *a, const char *b)
-{
-	const char *left = script_of(a);
-	const char *right = script_of(b);
-	if (left == NULL || right == NULL) return true;
-	return strncmp(left, right, 4) == 0;
-}
-
-/* Whether `have` serves `want` at a given level of exactness. */
-static bool matches(const char *have, const char *want, int pass)
-{
-	if (!same_language(have, want)) return false;
-	switch (pass) {
-	case 0: return strcmp(have, want) == 0;
-	case 1: return scripts_agree(have, want);
-	default: return true;
-	}
-}
-
 size_t catalog_negotiate(const catalog *cat, const fluent_tag *requested,
 			 size_t requested_len)
 {
-	for (size_t i = 0; i < requested_len; i += 1)
-		for (int pass = 0; pass < 3; pass += 1)
-			for (size_t b = 0; b < SHIPPED_LEN; b += 1)
-				if (matches(catalog_tag(cat, b),
-					    requested[i].text, pass))
-					return b;
-	return 0;
+	fluent_tag have[SHIPPED_LEN];
+	for (size_t b = 0; b < SHIPPED_LEN; b += 1)
+		if (!fluent_tag_parse(catalog_tag(cat, b), &have[b]))
+			have[b].text[0] = '\0';
+
+	/* Only the best is wanted, and the source locale when nothing matches. */
+	size_t best;
+	fluent_negotiate(requested, requested_len, have, SHIPPED_LEN, 0, &best, 1);
+	return best;
 }
 
 size_t catalog_preferred(const catalog *cat, const char *list)

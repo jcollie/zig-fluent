@@ -13,7 +13,7 @@
  *
  * It is lifted from `examples/c/greeting.c`, which does the same work inline
  * and reads better for being one file. This exists because the GUI examples
- * needed it and another copy of the negotiation loop would have been another
+ * needed it and another copy of the loading code would have been another
  * thing to keep in step.
  */
 
@@ -76,20 +76,13 @@ const char *catalog_endonym(const catalog *cat, size_t index);
 /*
  * The translation that best serves the locales the user asked for.
  *
- * This is the part the library deliberately does not do: how much of a
- * mismatch to tolerate, and what to fall back to, is a product decision rather
- * than a fact about locales. What is here is one reasonable answer, and it is
- * the same one `examples/greeting.zig` and `examples/c/greeting.c` give.
- *
- * Each requested locale is tried in turn, and for each one the translations
- * are searched for the closest match: the same tag, then the same language and
- * script, then merely the same language. Asking in that order matters --
- * somebody who asks for `fr` before `en` should get French even though an
- * `en-US` translation exists and is a better match for nothing they said.
- *
- * When nothing matches, the first entry. It is the source locale, its
- * translation is by construction complete, and showing English is a better
- * outcome than showing message names.
+ * `fluent_negotiate` does the matching -- the same tag, then a broader one,
+ * then what CLDR's likely subtags say the tag means, then another region --
+ * and returns a whole fallback chain. These programs format with one
+ * translation, so this takes the head of it. When nothing matches, that is
+ * the first entry: the source locale, whose translation is by construction
+ * complete, and showing English is a better outcome than showing message
+ * names.
  */
 size_t catalog_negotiate(const catalog *cat, const fluent_tag *requested,
 			 size_t requested_len);

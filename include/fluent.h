@@ -52,12 +52,6 @@
  *
  * ## What is deliberately not here
  *
- * **Locale negotiation.** Choosing which of the translations you shipped best
- * serves what the user asked for is `fluent.negotiate` in the Zig API, and
- * has no C binding yet. `fluent_preferred_locales` tells you what was asked
- * for; comparing that against what you have is a loop you write, as
- * `examples/common/catalog.c` does.
- *
  * **Time zones.** Dates are read in UTC. Attaching an IANA zone means holding
  * a parsed TZif, which belongs to zig-datetime rather than to Fluent, and
  * reaching it needs the Zig API.
@@ -174,6 +168,39 @@ size_t fluent_preferred_locales(fluent_tag *out, size_t cap);
  * empty one, or `C` -- are skipped rather than ending the list.
  */
 size_t fluent_locales_from_list(const char *list, fluent_tag *out, size_t cap);
+
+/* `fluent_negotiate` was given no default. */
+#define FLUENT_NO_DEFAULT ((size_t)-1)
+
+/*
+ * Which of the translations you shipped serve the locales the user asked
+ * for, best first: a fallback chain, to format with the first and ask the
+ * next when a message is missing.
+ *
+ * `available` is the tag of each translation you have, and what comes back,
+ * in `out`, is indices into it. For each requested locale in turn, the
+ * available ones are taken in four passes: the same tag; a broader one in the
+ * same script ("en" for "en-GB"); the same locale once both are filled in
+ * from CLDR's likely subtags ("ko-KR" for "ko", "zh-CN" for "zh"); and the
+ * same language and script in another region ("pt-BR" for "pt-PT"). A
+ * different script never matches, so "zh" is not offered for "zh-TW", nor
+ * "sr" (Cyrillic) for "sr-Latn". The user's order outranks the closeness of a
+ * match.
+ *
+ * `default_index` ends the chain if nothing has put it there already --
+ * pass the index of the language your program is written in, whose
+ * translation is complete -- or FLUENT_NO_DEFAULT for none. Writes at most
+ * `cap` indices and returns how many; `available_len` is room for all of
+ * them. A shorter `out` keeps the best, so with a `cap` of one the answer is
+ * the single best choice, and the default when nothing matched. A tag
+ * that does not parse never matches, and at most 32 requested locales are
+ * looked at.
+ *
+ * Should the library run out of memory, the default alone is written.
+ */
+size_t fluent_negotiate(const fluent_tag *requested, size_t requested_len,
+			const fluent_tag *available, size_t available_len,
+			size_t default_index, size_t *out, size_t cap);
 
 /*
  * What each formatting category should be written for.

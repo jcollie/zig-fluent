@@ -44,8 +44,9 @@ pub const Options = struct {
 /// best first and each at most once, written into `out`.
 ///
 /// `out` needs `available.len` entries to hold every match; a shorter one
-/// keeps the best of them. The default, when there is one, is always in the
-/// result, displacing the last match if `out` is full. Nothing is allocated.
+/// keeps the best of them, so a one-entry `out` is the single best choice.
+/// The default goes in after the matches when there is room, and so is the
+/// answer when nothing matched. Nothing is allocated.
 pub fn negotiate(
     requested: []const Locale,
     available: []const Locale,
@@ -67,8 +68,7 @@ pub fn negotiate(
     }
 
     if (options.default) |default| {
-        if (std.mem.findScalar(usize, out[0..n], default) == null and out.len > 0) {
-            if (n == out.len) n -= 1;
+        if (n < out.len and std.mem.findScalar(usize, out[0..n], default) == null) {
             out[n] = default;
             n += 1;
         }
@@ -178,10 +178,15 @@ test "the default ends the chain once" {
     try expectNegotiated(&.{}, &.{ "en-US", "fi" }, .{ .default = 0 }, &.{"en-US"});
 }
 
-test "a short buffer keeps the best and the default" {
+test "a short buffer keeps the best, and the default only if there is room" {
     const want = [_]Locale{try .parse("en-GB")};
     const have = [_]Locale{ try .parse("fi"), try .parse("en"), try .parse("en-GB"), try .parse("en-US") };
     var out: [2]usize = undefined;
-    try testing.expectEqualSlices(usize, &.{ 2, 0 }, negotiate(&want, &have, .{ .default = 0 }, &out));
+    try testing.expectEqualSlices(usize, &.{ 2, 1 }, negotiate(&want, &have, .{ .default = 0 }, &out));
+    // One entry is the single best choice, which is how most callers use it.
+    try testing.expectEqualSlices(usize, &.{2}, negotiate(&want, &have, .{ .default = 0 }, out[0..1]));
+    // And with nothing matched, the default.
+    const nobody = [_]Locale{try .parse("ja")};
+    try testing.expectEqualSlices(usize, &.{0}, negotiate(&nobody, &have, .{ .default = 0 }, out[0..1]));
     try testing.expectEqualSlices(usize, &.{}, negotiate(&want, &have, .{}, &[0]usize{}));
 }
