@@ -1060,8 +1060,12 @@ All twenty-three are in the `zig-fluent` Zotero collection.
 
 ## Where this lives
 
-The repository is hosted on Forgejo, which is where the issues and the published
-documentation are:
+Issues and pull requests go to the Tangled mirror,
+<https://tangled.org/jcollie.dev/zig-fluent>. [CONTRIBUTING.md](CONTRIBUTING.md)
+says what a change needs to pass.
+
+The repository is hosted on Forgejo, which is where the published documentation
+is built from:
 
 ```sh
 git clone https://git.jcollie.dev/jeff/zig-fluent.git
@@ -1072,9 +1076,6 @@ It is mirrored to GitHub, and that is the copy `zig fetch` reads:
 ```sh
 git clone https://github.com/jcollie/zig-fluent.git
 ```
-
-There is a second mirror on Tangled, at
-<https://tangled.org/jcollie.dev/zig-fluent>.
 
 It is on the Radicle network as well, where the repository's identifier is
 
