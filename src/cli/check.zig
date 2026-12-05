@@ -90,6 +90,7 @@ const Checker = struct {
 
     fn definition(self: *Checker, d: *const Definition) Allocator.Error!void {
         self.current = d;
+        try self.commentsInPattern(d);
         if (d.value) |value| {
             try self.emptyValue(d, value, null);
             try bundle_mod.walk(value, self);
@@ -113,6 +114,41 @@ const Checker = struct {
             try self.report.add(locate(d.file, a.span.start), .{ .check = .@"empty-value" }, &.{}, "attribute {s}.{s} is empty", .{ d.id.name, a.name });
         } else {
             try self.report.add(d.at(), .{ .check = .@"empty-value" }, &.{}, "message {s} is empty", .{d.id.name});
+        }
+    }
+
+    /// Warn about an indented line that starts with `#`.
+    ///
+    /// It looks like a comment, and the grammar says it is not: a comment
+    /// starts in the first column, and an indented line inside an entry
+    /// continues whatever pattern is open above it. So a `# note` between two
+    /// attributes quietly becomes the last line of the first one's text,
+    /// which loads without complaint and shows up in the program. Found in
+    /// the source rather than the tree, because the tree has already made it
+    /// text.
+    fn commentsInPattern(self: *Checker, d: *const Definition) Allocator.Error!void {
+        const source = d.file.resource.source;
+        const entry = d.span.slice(source);
+        var offset: usize = d.span.start;
+        var lines = std.mem.splitScalar(u8, entry, '\n');
+        while (lines.next()) |line| : (offset += line.len + 1) {
+            if (line.len == 0 or line[0] != ' ') continue;
+            const indent = std.mem.indexOfNone(u8, line, " ") orelse continue;
+            if (line[indent] != '#') continue;
+
+            const at = offset + indent;
+            // Whose text it has become: the last attribute that starts before
+            // it, or else the value.
+            var owner: ?[]const u8 = null;
+            for (d.attributes) |a| {
+                if (a.span.start < at) owner = a.id.name;
+            }
+            const sigil = if (d.kind == .term) "-" else "";
+            if (owner) |attribute| {
+                try self.report.add(locate(d.file, at), .{ .check = .@"comment-in-pattern" }, &.{}, "this indented line is text in attribute {s}{s}.{s}, not a comment; a comment starts in the first column", .{ sigil, d.id.name, attribute });
+            } else {
+                try self.report.add(locate(d.file, at), .{ .check = .@"comment-in-pattern" }, &.{}, "this indented line is text in {s}{s}, not a comment; a comment starts in the first column", .{ sigil, d.id.name });
+            }
         }
     }
 
@@ -456,6 +492,26 @@ test "duplicates, empties and unused terms" {
         \\t.ftl:7:7: error[no-value]: message c has attributes but no value to show
         \\t.ftl:5:1: note: c is defined here
         \\2 errors, 3 warnings
+        \\
+    );
+}
+
+test "an indented # is text, not a comment" {
+    try expectFindings(
+        \\m = Value
+        \\    .first = One
+        \\    # a note about second
+        \\    .second = Two
+        \\n =
+        \\    # not a comment either
+        \\    Text
+        \\# A real comment
+        \\o = Fine
+        \\
+    , null, false,
+        \\t.ftl:3:5: warning[comment-in-pattern]: this indented line is text in attribute m.first, not a comment; a comment starts in the first column
+        \\t.ftl:6:5: warning[comment-in-pattern]: this indented line is text in n, not a comment; a comment starts in the first column
+        \\0 errors, 2 warnings
         \\
     );
 }

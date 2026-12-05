@@ -402,6 +402,7 @@ a name:
 | `invalid-plural-category` | error | check | a variant like `[few]` in a select on a number, in a language with no such category, so it is never chosen |
 | `unused-term` | warning | check | a term nothing refers to |
 | `empty-value` | warning | check | a message or attribute whose text is empty or only whitespace |
+| `comment-in-pattern` | warning | check | an indented line starting with `#` inside a message or term: it looks like a comment, but the grammar makes it part of the text above it |
 | `missing-plural-category` | warning | check, with `--pedantic` | the language has a plural category the select has no variant for, so the default variant is shown |
 | `missing-file` | error | compare | the reference has a file the translation does not |
 | `missing-message` | error | compare | the reference has a message the translation does not |

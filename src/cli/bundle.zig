@@ -27,6 +27,9 @@ pub const Definition = struct {
     id: ast.Identifier,
     value: ?ast.Pattern,
     attributes: []const ast.Attribute,
+    /// The whole entry in its file, from any comment attached to it to the
+    /// end of its last attribute.
+    span: ast.Span,
 
     pub const Kind = enum { message, term };
 
@@ -63,6 +66,7 @@ pub const Bundle = struct {
                     .id = m.id,
                     .value = m.value,
                     .attributes = m.attributes,
+                    .span = m.span,
                 }, report),
                 .term => |t| try self.define(arena, &self.terms, .{
                     .file = file,
@@ -70,6 +74,7 @@ pub const Bundle = struct {
                     .id = t.id,
                     .value = t.value,
                     .attributes = t.attributes,
+                    .span = t.span,
                 }, report),
                 .comment, .junk => {},
             };

@@ -37,6 +37,7 @@ pub const Check = enum {
     @"unused-term",
     @"empty-value",
     @"missing-plural-category",
+    @"comment-in-pattern",
 
     // -- compare -------------------------------------------------------------
     @"missing-file",
@@ -55,6 +56,7 @@ pub const Check = enum {
             .@"unused-term",
             .@"empty-value",
             .@"missing-plural-category",
+            .@"comment-in-pattern",
             .@"obsolete-file",
             .@"obsolete-message",
             .@"obsolete-attribute",
