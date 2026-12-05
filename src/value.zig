@@ -38,7 +38,8 @@ pub const Value = union(enum) {
     /// The text here is the label, without the braces.
     none: []const u8,
 
-    /// A number with no formatting options of its own.
+    /// A number with no formatting options of its own. `int` takes an
+    /// integer instead, with no conversion to write at the call site.
     pub fn num(value: f64) Value {
         return .{ .number = .{ .value = value } };
     }
@@ -51,21 +52,28 @@ pub const Value = union(enum) {
         try testing.expectEqual(@as(?u8, null), three.number.options.maximum_fraction_digits);
     }
 
-    /// A number from whatever integer or float type the caller has.
-    pub fn of(value: anytype) Value {
+    /// A number from an integer of any type: `.int(exit_code)` rather than
+    /// `.num(@floatFromInt(exit_code))`.
+    ///
+    /// Fluent's numbers are doubles, as they are in every implementation, so
+    /// an integer beyond 2^53 in magnitude is rounded to the nearest one a
+    /// double can hold. Counts, sizes and exit codes are nowhere near it.
+    pub fn int(value: anytype) Value {
         return switch (@typeInfo(@TypeOf(value))) {
             .int, .comptime_int => .{ .number = .{ .value = @floatFromInt(value) } },
-            .float, .comptime_float => .{ .number = .{ .value = value } },
-            else => @compileError("no Fluent value for " ++ @typeName(@TypeOf(value))),
+            else => @compileError("Value.int takes an integer, not " ++ @typeName(@TypeOf(value)) ++ "; use Value.num for a float"),
         };
     }
 
-    test of {
-        // Saves writing `@floatFromInt` at the call site, which is where the
-        // count usually comes from.
-        try testing.expectEqual(@as(f64, 3), Value.of(@as(usize, 3)).number.value);
-        try testing.expectEqual(@as(f64, -7), Value.of(@as(i64, -7)).number.value);
-        try testing.expectEqual(@as(f64, 1.5), Value.of(@as(f32, 1.5)).number.value);
+    test int {
+        try testing.expectEqual(@as(f64, 3), Value.int(@as(usize, 3)).number.value);
+        try testing.expectEqual(@as(f64, -7), Value.int(@as(i64, -7)).number.value);
+        try testing.expectEqual(@as(f64, 255), Value.int(@as(u8, 255)).number.value);
+        try testing.expectEqual(@as(f64, 42), Value.int(42).number.value);
+        // The largest integer a double holds exactly, and one past it, which
+        // rounds.
+        try testing.expectEqual(@as(f64, 9007199254740992), Value.int(@as(i64, 1 << 53)).number.value);
+        try testing.expectEqual(@as(f64, 9007199254740992), Value.int(@as(i64, (1 << 53) + 1)).number.value);
     }
 
     /// A moment, as milliseconds since the Unix epoch.

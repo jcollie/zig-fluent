@@ -136,6 +136,9 @@ With a count of 5, the Polish becomes *5 nowych zdjęć*. With 22 it goes back t
 *22 nowe zdjęcia*. With 1.5 it is *1,5 nowego zdjęcia*, with the decimal comma
 Polish uses. The calling code doesn't change for any of them.
 
+A number goes in as `.num(3.5)` from a float, or `.int(count)` from an integer
+of any type, and a moment as `.time(epoch_ms)`.
+
 The output above has been cleaned up slightly. By default each value passed in
 is wrapped in Unicode isolation marks (U+2068 and U+2069), so a right-to-left
 name can't scramble the sentence around it. Set `bundle.use_isolating = false`
