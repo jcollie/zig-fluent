@@ -41,6 +41,7 @@ C library and the command-line tool.
 | `src/syntax/` | the parser, serializer and JSON writer, a close port of `fluent-syntax` |
 | `src/` | the bundle, resolver, builtins, plural rules and locale handling |
 | `src/c.zig`, `src/c_types.zig`, `include/fluent.h` | the C API: its functions, its types, and the hand-written header |
+| `docs/` | longer documents for contributors, such as the playbook for the 1.0 ABI |
 | `abi/` | the C ABI goldens `zig build test-abi` checks against; rewritten only by `zig build update-abi` |
 | `src/cli/` | the `fluent` command-line tool |
 | `src/cldr/` | tables generated from CLDR by `zig build gen-cldr`; never edit by hand |
@@ -89,7 +90,8 @@ than run against an ABI that may have changed. From 1.0, only a major release
 breaks the ABI, the SONAME is `libfluent.so.1`, and the version script becomes a
 hand-written `src/fluent.map` whose nodes are kept and inherited: `FLUENT_1.1`
 lists only the functions 1.1 added and inherits `FLUENT_1.0`. `build.zig` panics
-at 1.0 until that file exists.
+at 1.0 until that file exists. [`docs/abi-1.0.md`](docs/abi-1.0.md) is the
+playbook for that release, step by step.
 
 **What is compatible.** A new function. A new type. A new enum constant with a
 new name and a new number. A new member at the end of a *sized* struct, one

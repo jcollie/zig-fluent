@@ -285,7 +285,7 @@ pub fn build(b: *std.Build) void {
     // without noticing.
     if (target.result.ofmt == .elf) {
         const version = parseVersion(manifest.version);
-        if (version.major != 0) @panic("1.0: replace the generated version script with src/fluent.map; see CONTRIBUTING.md");
+        if (version.major != 0) @panic("1.0: replace the generated version script with src/fluent.map; see docs/abi-1.0.md");
         const script = b.addWriteFiles().add("fluent.map", b.fmt(
             \\FLUENT_{d}.{d} {{
             \\    global:
