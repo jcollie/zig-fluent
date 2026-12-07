@@ -844,7 +844,11 @@ pub const Bundle = struct {
     ) Allocator.Error![]u8 {
         var out: std.Io.Writer.Allocating = .init(gpa);
         errdefer out.deinit();
-        try self.writePattern(gpa, pattern, args, errors, &out.writer);
+        // An allocating writer fails only when `gpa` does, so `WriteFailed`
+        // from this one is `OutOfMemory` restated.
+        self.writePattern(gpa, pattern, args, errors, &out.writer) catch |err| switch (err) {
+            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
+        };
         return out.toOwnedSlice();
     }
 
@@ -870,8 +874,10 @@ pub const Bundle = struct {
     /// there is one, is filled in with the bundle's allocator rather than this
     /// one, because it outlives the call.
     ///
-    /// The only error is `OutOfMemory`, and a failure of `w` -- a full fixed
-    /// buffer, a closed socket -- is reported as that too.
+    /// `OutOfMemory` means `scratch` ran out; `WriteFailed` means `w` did --
+    /// a full fixed buffer, a closed socket. A caller formatting into a buffer
+    /// of its own can tell "too long for this buffer" from "out of memory",
+    /// and what `w` holds after `WriteFailed` is a truncated prefix.
     pub fn writePattern(
         self: *const Bundle,
         scratch: Allocator,
@@ -879,7 +885,7 @@ pub const Bundle = struct {
         args: Args,
         errors: ?*Errors,
         w: *std.Io.Writer,
-    ) Allocator.Error!void {
+    ) (Allocator.Error || std.Io.Writer.Error)!void {
         var arena_state = std.heap.ArenaAllocator.init(scratch);
         defer arena_state.deinit();
 
@@ -897,7 +903,7 @@ pub const Bundle = struct {
 
         resolver.write(&scope, pattern, w) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.WriteFailed => return error.OutOfMemory,
+            error.WriteFailed => return error.WriteFailed,
             error.TooManyPlaceables => unreachable, // handled inside `write`
         };
     }
@@ -918,6 +924,18 @@ pub const Bundle = struct {
             &w,
         );
         try std.testing.expectEqualStrings("Hello, Ada!", w.buffered());
+
+        // A buffer too small for the result is the writer failing, not the
+        // allocator, so the caller can tell the two apart.
+        var small: [4]u8 = undefined;
+        var short = std.Io.Writer.fixed(&small);
+        try std.testing.expectError(error.WriteFailed, bundle.writePattern(
+            std.testing.allocator,
+            bundle.getMessage("m").?.value.?,
+            &.{.{ .name = "name", .value = .{ .string = "Ada" } }},
+            null,
+            &short,
+        ));
     }
 
     /// The formatter to use for a number carrying these options.
