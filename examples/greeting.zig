@@ -303,9 +303,9 @@ test "the Polish translation counts four ways and agrees with gender" {
     const gendered = [_]struct { gender: []const u8, want: []const u8 }{
         .{ .gender = "female", .want = "Ada udostępniła ci zdjęcie 14 lutego 2026." },
         .{ .gender = "male", .want = "Ada udostępnił ci zdjęcie 14 lutego 2026." },
-        // Anything else takes the default, which is the masculine form; a
-        // translator who wanted a third would write one.
-        .{ .gender = "other", .want = "Ada udostępnił ci zdjęcie 14 lutego 2026." },
+        // Anything else takes the neuter, the form "dziecko" (a child) would
+        // take: Polish has no singular "they".
+        .{ .gender = "other", .want = "Ada udostępniło ci zdjęcie 14 lutego 2026." },
     };
 
     for (gendered) |case| {

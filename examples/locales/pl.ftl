@@ -32,12 +32,15 @@ new-photos =
     }
 
 # The past tense agrees with the sharer's gender: "udostępniła" for Ada,
-# "udostępnił" for Adam. The program knows only that it has a gender to hand
-# over, and this is where knowing what to do with it lives.
+# "udostępnił" for Adam. Polish has no singular "they", so anyone who is
+# neither takes the neuter, the form "dziecko" (a child) would: "udostępniło".
+# The program knows only that it has a gender to hand over, and this is where
+# knowing what to do with it lives.
 shared-with-you =
     { $user } udostępni{ $gender ->
+        [male] ł
         [female] ła
-       *[other] ł
+       *[other] ło
     } ci { $count ->
         [one] zdjęcie
         [few] { $count } zdjęcia

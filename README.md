@@ -77,8 +77,9 @@ shared-photos =
 # pl.ftl
 shared-photos =
     { $userName } { $userGender ->
+        [male] dodał
         [female] dodała
-       *[other] dodał
+       *[other] dodało
     } { $photoCount ->
         [one] nowe zdjęcie
         [few] { $photoCount } nowe zdjęcia
@@ -502,7 +503,8 @@ showing:   pl
 Four plural categories where English has two, and the noun changes case with the
 category rather than merely taking an `-s`. `few` is 2 to 4 but not 12 to 14, so
 22 takes the same form as 2, while 12 and the 21 above take the same form as 5. The past tense agrees with the sharer —
-`udostępniła` for Ada, `udostępnił` for Adam — which is the argument Finnish had
+`udostępniła` for Ada, `udostępnił` for Adam, and the neuter `udostępniło`
+for anyone else, since Polish has no singular *they* — which is the argument Finnish had
 no use for, read by a language that does. The term is called with an argument,
 `{ -app-name(case: "locative") }`, because Polish changes the stem and not just
 the ending: `Skarbiec` becomes `Skarbcu`.
