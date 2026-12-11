@@ -454,8 +454,9 @@ showing:   de
   12.345,7 GB von 50.000 GB belegt
 ```
 
-`zig build example -- de` names the language directly instead. The environment
-still decides how numbers and dates are written, which is the split
+`zig build example -- de` names the language directly instead, and stands in
+for `LANG`: numbers and dates follow it too. An `LC_NUMERIC` or `LC_TIME` that
+is set still decides how numbers and dates are written, which is the split
 [Finding the user's language](#finding-the-users-language) is about.
 
 ### What the translations demonstrate

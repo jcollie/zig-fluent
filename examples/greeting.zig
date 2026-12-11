@@ -52,14 +52,31 @@ const catalog = [_]struct { tag: []const u8, source: []const u8 }{
 /// contribute one each; beyond this many nobody is being served better.
 const max_requested = 8;
 
-/// The locales this run should try, in order.
+/// The locales this run should try, in order, and how to write numbers and
+/// dates for them.
 ///
 /// An argument overrides the environment, so the example can be tried without
-/// exporting anything.
-fn requestedLocales(buffer: []Locale, init: std.process.Init) ![]Locale {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len > 1) return fluent.posix.fromList(buffer, args[1]);
-    return fluent.system.preferredLocales(buffer, init.environ_map);
+/// exporting anything. It takes the place of `LANG`, which is the default for
+/// every category: an argument of `pl` under `LANG=en_US.UTF-8` is somebody
+/// asking to see Polish, dates and numbers included, and taking those from
+/// `LANG` would print "February 14, 2026" in the middle of a Polish sentence.
+/// An `LC_TIME` or `LC_NUMERIC` the user set is a request of its own, though,
+/// and still holds.
+fn requestedLocales(buffer: []Locale, init: std.process.Init) !struct { []Locale, fluent.system.Categories } {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len <= 1) return .{
+        fluent.system.preferredLocales(buffer, init.environ_map),
+        fluent.system.categories(init.environ_map),
+    };
+
+    var environ = try init.environ_map.clone(arena);
+    try environ.put("LANG", args[1]);
+    const wanted = fluent.posix.fromList(buffer, args[1]);
+    var categories = fluent.system.categories(&environ);
+    // Whatever `LC_ALL` or `LC_MESSAGES` says, the language is the argument's.
+    categories.messages = if (wanted.len != 0) wanted[0] else null;
+    return .{ wanted, categories };
 }
 
 /// Read the environment, choose a bundle, and print in that language.
@@ -68,7 +85,7 @@ pub fn main(init: std.process.Init) !void {
 
     // -- 1. what the user asked for --------------------------------------
     var requested_buffer: [max_requested]Locale = undefined;
-    const wanted = try requestedLocales(&requested_buffer, init);
+    const wanted, const categories = try requestedLocales(&requested_buffer, init);
 
     // -- 2. what we have --------------------------------------------------
     var bundles: [catalog.len]fluent.Bundle = undefined;
@@ -105,7 +122,6 @@ pub fn main(init: std.process.Init) !void {
     //
     // The message language is not touched, so the plural rules stay those of
     // the language the text is written in.
-    const categories = fluent.system.categories(init.environ_map);
     fluent.system.applyCategories(chosen, categories);
 
     // -- 3. say it --------------------------------------------------------
