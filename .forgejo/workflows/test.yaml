@@ -3,6 +3,9 @@
 
 name: test
 
+# Without this Forgejo sends no mail when a job fails.
+enable-email-notifications: true
+
 on:
   push:
   workflow_dispatch:
