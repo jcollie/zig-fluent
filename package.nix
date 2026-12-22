@@ -11,19 +11,6 @@ let
   # Generated from build.zig.zon by zon2nix; regenerate with
   #   nix develop -c zon2nix --17 --nix=build.zig.zon.nix build.zig.zon
   zigDeps = callPackage ./build.zig.zon.nix { };
-  # The command-line tool's, which are the library's and zig-bidi; regenerate
-  # with
-  #   cd cli && nix develop ..#default -c zon2nix --17 --nix=build.zig.zon.nix build.zig.zon
-  cliDeps = callPackage ./cli/build.zig.zon.nix { };
-
-  # What the hook passes `zig build` in every phase, for the second build in
-  # `cli/`, which the hook does not know about.
-  cliFlags = [
-    "-Dcpu=baseline"
-    "--release=safe"
-    "--system"
-    "${cliDeps}"
-  ];
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "zig-fluent";
@@ -36,10 +23,6 @@ stdenv.mkDerivation (finalAttrs: {
     fileset = lib.fileset.unions [
       ./build.zig
       ./build.zig.zon
-      ./cli/build.zig
-      ./cli/build.zig.zon
-      ./cli/src
-      ./cli/tests
       ./examples
       ./include
       ./src
@@ -73,16 +56,6 @@ stdenv.mkDerivation (finalAttrs: {
   # against the static library, which is what proves the two agree.
   doCheck = true;
 
-  # `fluent`, the command-line tool, is a project of its own in `cli/`, so
-  # that zig-bidi stays out of the library's manifest; build, test and install
-  # it beside the library.
-  postBuild = ''
-    (cd cli && zig build ${lib.escapeShellArgs cliFlags})
-  '';
-  postCheck = ''
-    (cd cli && zig build test ${lib.escapeShellArgs cliFlags})
-  '';
-
   # `zig build` installs the C library -- `libfluent.a`, `libfluent.so`, the
   # header and a pkg-config file -- alongside the API documentation. A Zig
   # consumer needs none of it, since a Zig library is consumed as source
@@ -93,7 +66,6 @@ stdenv.mkDerivation (finalAttrs: {
   ];
 
   postInstall = ''
-    (cd cli && zig build install --prefix "$out" ${lib.escapeShellArgs cliFlags})
     moveToOutput include "$dev"
     moveToOutput share/pkgconfig "$dev"
   '';

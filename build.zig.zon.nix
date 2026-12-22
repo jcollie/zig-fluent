@@ -39,6 +39,12 @@ let
 
   # Every package, by the hash Zig knows it by, as Nix fetches it.
   packages = {
+    "bidi-0.1.0-dev-irEy5SAiBAC8vkgGEHjqCbWFLn2J8b6G_j_Io80s--LV" = fetchZigGit {
+      name = "bidi";
+      url = "https://git.jcollie.dev/jeff/zig-bidi.git";
+      rev = "443ab621f429d94e3f742d08e54f8f94b9d70970";
+      hash = "sha256-RlpnOzWyEYgn5eXvYdAd7qRLxKEWPnTvNfCIfWccDso=";
+    };
     "datetime-0.2.0-6-va780-SQD89lAOCqX4Ui66e65P4C4EdwDRMvPHh_xq" = fetchZigGit {
       name = "datetime";
       url = "https://git.jcollie.dev/jeff/zig-datetime.git";

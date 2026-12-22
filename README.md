@@ -297,8 +297,8 @@ goldens committed in `abi/`, and fails on anything that isn't an addition.
 
 ## Checking translations: the `fluent` tool
 
-`fluent` is a command-line tool for the people who write and ship `.ftl` files,
-whatever language their program is in. It does
+`zig build` also installs `fluent`, a command-line tool for the people who
+write and ship `.ftl` files, whatever language their program is in. It does
 for Fluent roughly what `msgfmt --check` and `msgcmp` do for gettext.
 
 ```console
@@ -309,10 +309,7 @@ $ fluent fmt locales/fi                             # rewrite in canonical layou
 ```
 
 A path may be a file or a directory, which is searched for `.ftl` files. `zig
-build run -- check …` runs it without installing anything. The tool is a project
-of its own, in `cli/`, so that the Unicode Bidirectional Algorithm it needs for
-`opposite-base-direction` is no dependency of the library: `zig build install`
-inside `cli/` installs it, and the Nix package carries both.
+build run -- check …` runs it without installing anything.
 
 **`check`** treats the files it is given as one bundle, the way a program that
 loads them together sees them, and reports what loading them would quietly
@@ -950,17 +947,16 @@ $ zig build conformance            # the three external corpora, in conformance/
 $ zig build c                      # just the C library, header and .pc file
 $ zig build test-abi               # the C ABI against the goldens in abi/
 $ zig build check                  # compile everything without running it
-$ zig build cli                    # the command-line tool's tests, in cli/
 $ zig build run -- check FILE      # the command-line tool
-$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg --exclude cli/zig-pkg .
+$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
 $ zig build docs-serve             # read the API documentation at :8000
 $ zig build fuzz --fuzz            # Zig's fuzzer, with a web interface
 $ zig build fuzz-run -- --seconds 60
 ```
 
-`zig build cli` runs the command-line tool's unit tests, and runs the tool over
-the fixtures in `cli/tests/`, checking what each run prints and the status it
-exits with against `cli/tests/cases.zon`.
+`zig build test` also runs the command-line tool over the fixtures in
+`tests/cli/`, checking what each run prints and the status it exits with against
+`tests/cli/cases.zon`.
 
 `zig build test` also compiles `tests/c_api.c` with a C compiler against the
 installed header and links it against the static library. The tests inside
@@ -976,15 +972,14 @@ machine can build all of them: the Linux runners build the plain C and the two
 GTK ones and run the Swift wrapper's tests, the macOS runner builds the SwiftUI
 application, and the Windows runner builds the Win32 one.
 
-Three things are projects of their own, in `conformance/`, `cldr/` and `cli/`,
-each with a manifest of its own. What they depend on — two monorepos and a spec
-repository in the first, 132 MB of Unicode data in the second, zig-bidi in the
-third — is nothing a consumer of this library reads. Keeping those dependencies
-in their own manifests keeps them out of this one, and so out of anything
-generated from it: a dependency in this manifest, even a lazy one, is written
-into the Nix expression of every package downstream. `zig build conformance`,
-`zig build gen-cldr` and `zig build cli` run them from here; each also builds on
-its own with `zig build` from inside its directory.
+Two things are projects of their own, in `conformance/` and `cldr/`, each with a
+manifest of its own. What they depend on is heavy — two monorepos and a spec
+repository in the first, 132 MB of Unicode data in the second — and none of it
+is anything a consumer of this library reads. Keeping those dependencies in
+their own manifests keeps them out of this one, and so out of anything
+generated from it. `zig build conformance` and `zig build gen-cldr` run them
+from here; each also builds on its own with `zig build` from inside its
+directory.
 
 ### Conformance corpora
 
@@ -1122,8 +1117,11 @@ from it.
 
 ### What a clean build downloads
 
-This manifest declares one dependency, `zig-datetime`, 1.1 MB: the calendar,
-the IANA timezone database and the writing of CLDR patterns.
+This manifest declares two dependencies: `zig-datetime`, 1.1 MB, for the
+calendar, the IANA timezone database and the writing of CLDR patterns; and
+`zig-bidi`, 300 KB, the Unicode Bidirectional Algorithm, which the `fluent`
+tool's `opposite-base-direction` needs and the library itself never imports.
+Neither declares any dependency of its own.
 
 The Win32 and CoreFoundation functions this library calls are declared by hand
 in `src/windows.zig` and `src/darwin.zig` rather than taken from a bindings
@@ -1133,12 +1131,13 @@ it is lazy and only ever fetched for one target. The Win32 declarations are
 copied from [zigwin32](https://github.com/marlersoft/zigwin32), which is
 generated from Microsoft's own metadata, and say which commit they came from.
 
-`zig-datetime` follows the same rule and declares no dependencies at all. The
-IANA sources its `-Dembed-tzdata` compiles with zic are declared by whichever
-project asks for that, not by `zig-datetime`, so they appear in nothing built
-from this library.
+`zig-datetime` and `zig-bidi` follow the same rule and declare no dependencies
+at all. The IANA sources `zig-datetime`'s `-Dembed-tzdata` compiles with zic are
+declared by whichever project asks for that, and the Unicode Character Database
+`zig-bidi`'s conformance suites read is declared by a project of its own inside
+it, so neither appears in anything built from this library.
 
-So a clean Nix build of this library fetches one package and 1.1 MB.
+So a clean Nix build of this library fetches two packages and 1.4 MB.
 
 `zig build conformance` adds three more, 7.4 MB for 245 KB of fixtures:
 
@@ -1156,9 +1155,6 @@ one so that the cost falls on whoever runs that step.
 
 `zig build gen-cldr -Dcldr` adds the three CLDR packages, 132 MB unpacked, from
 `cldr/`'s manifest for the same reason.
-
-`zig build cli` and `zig build run` add `zig-bidi`, 300 KB, from `cli/`'s: the
-bidirectional algorithm the command-line tool needs and the library does not.
 
 ## References cited
 

@@ -110,33 +110,37 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = bundle_tests })).step);
 
-    // `fluent`, the command-line tool, is `cli/`, a project of its own. It
-    // needs zig-bidi, which the library does not, and declaring that here --
-    // even as a lazy dependency -- would write it into the Nix expression of
-    // every package downstream of this one. These steps run that project, as
-    // `conformance` runs `conformance/`, and fetch when they are asked to.
-    //
-    // `run` installs the tool into a directory of its own and runs it from
-    // there, rather than running `zig build run` inside `cli/`, so that the
-    // paths given to it are read from where this build was started.
-    const install_cli = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "install", "--prefix" });
-    const cli_prefix = install_cli.addOutputDirectoryArg("fluent-cli");
-    install_cli.setCwd(b.path("cli"));
-    install_cli.has_side_effects = true;
-    const run_cli = std.Build.Step.Run.create(b, "run fluent");
-    run_cli.addFileArg(cli_prefix.path(b, b.fmt("bin/fluent{s}", .{b.graph.host.result.exeFileExt()})));
-    run_cli.stdio = .inherit;
-    run_cli.has_side_effects = true;
-    run_cli.addPassthruArgs();
-    b.step("run", "Run the fluent command-line tool, from cli/; pass its arguments after --")
-        .dependOn(&run_cli.step);
+    // `fluent`, the command-line tool: check, compare, tabulate and format
+    // translation files. Installed alongside the C library, since anyone
+    // shipping translations wants it whatever language their program is in,
+    // and so available to a package that depends on this one as
+    // `artifact("fluent")`. zig-bidi is the tool's alone; the library never
+    // imports it.
+    const bidi = b.dependency("bidi", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const cli = b.addExecutable(.{
+        .name = "fluent",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/cli/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "fluent", .module = mod },
+                .{ .name = "bidi", .module = bidi.module("bidi") },
+            },
+        }),
+    });
+    b.installArtifact(cli);
 
-    const test_cli = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "test", "check" });
-    test_cli.setCwd(b.path("cli"));
-    test_cli.stdio = .inherit;
-    test_cli.has_side_effects = true;
-    b.step("cli", "Build and test the fluent command-line tool, in cli/")
-        .dependOn(&test_cli.step);
+    const run_cli = b.addRunArtifact(cli);
+    run_cli.addPassthruArgs();
+    const run_cli_step = b.step("run", "Run the fluent command-line tool; pass its arguments after --");
+    run_cli_step.dependOn(&run_cli.step);
+
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cli.root_module })).step);
+    addCliCases(b, cli, test_step);
 
     // The three corpora this library is measured against live in
     // `conformance/`, which is a project of its own so that two monorepos and
@@ -226,6 +230,7 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Compile everything without running it");
     check_step.dependOn(&fuzz_run.step);
     check_step.dependOn(&example.step);
+    check_step.dependOn(&cli.step);
 
     // -- the C library -------------------------------------------------------
     //
@@ -602,4 +607,34 @@ fn privateLibs(target: std.Build.ResolvedTarget) []const u8 {
         .windows => "",
         else => " -lm -lpthread",
     };
+}
+
+/// One run of the command-line tool and what it must print.
+const CliCase = struct {
+    name: []const u8,
+    args: []const []const u8,
+    stdin: ?[]const u8 = null,
+    exit: u8,
+    stdout: []const u8,
+    stderr: []const u8 = "",
+};
+
+/// Every case in `tests/cli/cases.zon`, run from inside `tests/cli` so that
+/// the paths it prints are the short ones written there.
+fn addCliCases(b: *std.Build, cli: *std.Build.Step.Compile, test_step: *std.Build.Step) void {
+    const cases: []const CliCase = @import("tests/cli/cases.zon");
+    for (cases) |case| {
+        const run = b.addRunArtifact(cli);
+        run.setName(b.fmt("fluent {s}", .{case.name}));
+        run.setCwd(b.path("tests/cli"));
+        run.addArgs(case.args);
+        if (case.stdin) |bytes| run.setStdIn(.{ .bytes = bytes });
+        run.expectExitCode(case.exit);
+        run.expectStdOutEqual(case.stdout);
+        run.expectStdErrEqual(case.stderr);
+        // The fixtures are named as plain arguments rather than as inputs, so
+        // nothing would tell the cache that one of them changed.
+        run.has_side_effects = true;
+        test_step.dependOn(&run.step);
+    }
 }
