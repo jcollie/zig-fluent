@@ -421,6 +421,79 @@ test "formatting terminates whatever the resource says" {
     , 1, "x", plain);
 }
 
+// -- isolation ---------------------------------------------------------------
+
+/// Nothing an argument contains can end the isolate it is wrapped in, or keep
+/// it from ending.
+///
+/// The value is the one input here an attacker is most likely to choose -- a
+/// display name, a title -- so this is a security property: a U+2069 that
+/// closed the formatter's isolate early would let an override after it
+/// reverse the rest of the sentence. Whatever the value, the isolate opened
+/// in front of it has to be closed by the mark the formatter wrote after it,
+/// and by nothing sooner.
+fn isolationProperty(value: []const u8) !void {
+    var bundle: fluent.Bundle = try .init(backing, .root);
+    defer bundle.deinit();
+    try bundle.addResource("m = a { $x } b\n", .{}, null);
+
+    const args: fluent.Args = &.{.{ .name = "x", .value = .{ .string = value } }};
+    const text = (try bundle.format(backing, "m", args, null)).?;
+    defer backing.free(text);
+
+    const head = "a " ++ fsi;
+    const tail = pdi ++ " b";
+    try testing.expect(std.mem.startsWith(u8, text, head));
+    try testing.expect(std.mem.endsWith(u8, text, tail));
+
+    // Walk the isolates from the formatter's own: the first PDI to bring the
+    // depth back to zero must be the one in `tail`.
+    var depth: usize = 1;
+    var i: usize = head.len;
+    while (i + 3 <= text.len) : (i += 1) {
+        if (text[i] != 0xE2 or text[i + 1] != 0x81) continue;
+        switch (text[i + 2]) {
+            0xA6, 0xA7, 0xA8 => depth += 1,
+            0xA9 => {
+                depth -= 1;
+                if (depth == 0) {
+                    if (i != text.len - tail.len) {
+                        std.debug.print("isolation ended early: {f}\n", .{std.zig.fmtString(text)});
+                        return error.IsolationEscaped;
+                    }
+                    return;
+                }
+            },
+            else => continue,
+        }
+        i += 2;
+    }
+    return error.IsolationEscaped;
+}
+
+const isolation_seeds = [_][]const u8{
+    "Ada",
+    "\u{2069}",
+    "Ada\u{2069}\u{202E}evil",
+    "\u{2067}\u{2069}\u{2069}",
+    "\u{2066}open",
+    "\u{202B}\u{202C}\u{202C}",
+    "\xF0\u{2069}",
+    "\xE2\x81",
+    "\xE2\x81\u{2069}",
+    "\xE2\x81\u{2069}\xA9",
+};
+
+/// Drive `isolationProperty` from a fuzzer's byte stream.
+fn fuzzIsolation(_: void, smith: *Smith) !void {
+    var buffer: [256]u8 = undefined;
+    try isolationProperty(buffer[0..smith.slice(&buffer)]);
+}
+
+test "an argument cannot end its own isolation" {
+    for (isolation_seeds) |seed| try isolationProperty(seed);
+}
+
 // -- formatting numbers ------------------------------------------------------
 
 /// No number and no combination of options can make the formatter run past its
@@ -947,6 +1020,7 @@ pub const all = [_]Target{
     .{ .name = "patterns", .run = Driven(fuzzPattern).run, .corpus = &pattern_seeds, .content_max = 256 },
     .{ .name = "json", .run = Driven(fuzzJson).run, .corpus = &source_seeds, .content_max = 4096 },
     .{ .name = "affixes", .run = Driven(fuzzAffix).run, .corpus = &affix_seeds, .content_max = 128 },
+    .{ .name = "isolation", .run = Driven(fuzzIsolation).run, .corpus = &isolation_seeds, .content_max = 256 },
 };
 
 // -- the entry points Zig's fuzzer drives ------------------------------------
@@ -993,6 +1067,10 @@ test "fuzz: json" {
 
 test "fuzz: affixes" {
     try fuzzTarget("affixes", fuzzAffix);
+}
+
+test "fuzz: isolation" {
+    try fuzzTarget("isolation", fuzzIsolation);
 }
 
 /// Hand `one` to Zig's fuzzer, seeded with the corpus of the target in `all`

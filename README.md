@@ -142,7 +142,11 @@ of any type, and a moment as `.time(epoch_ms)`.
 
 The output above has been cleaned up slightly. By default each value passed in
 is wrapped in Unicode isolation marks (U+2068 and U+2069), so a right-to-left
-name can't scramble the sentence around it. Set `bundle.use_isolating = false`
+name can't scramble the sentence around it. Nothing inside a value can end
+that isolation or stretch it past the value: a U+2069 in a value that closes
+nothing the value itself opened is dropped, and an isolate the value leaves
+open is closed where it ends, so text from a user cannot break out and
+reverse the rest of the line. Set `bundle.use_isolating = false`
 for output, like a terminal, that shows the marks instead of honoring them.
 
 A real program formats with one bundle, chosen to suit the user. [Finding the

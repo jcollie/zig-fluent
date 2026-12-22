@@ -205,15 +205,143 @@ fn resolvePattern(scope: *Scope, pattern: ast.Pattern) Error!Value {
 
                 // An allocating writer fails only when the allocator does, so
                 // `WriteFailed` from one of these is `OutOfMemory` restated.
-                if (isolate) out.writer.writeAll(first_strong_isolate) catch return error.OutOfMemory;
                 const resolved = try resolveExpression(scope, expression);
-                writeValue(scope, resolved, &out.writer) catch return error.OutOfMemory;
-                if (isolate) out.writer.writeAll(pop_directional_isolate) catch return error.OutOfMemory;
+                if (isolate) {
+                    writeIsolated(scope, resolved, &out.writer) catch return error.OutOfMemory;
+                } else {
+                    writeValue(scope, resolved, &out.writer) catch return error.OutOfMemory;
+                }
             },
         }
     }
 
     return .{ .string = out.written() };
+}
+
+/// Write a value wrapped in isolation marks, with nothing in it able to end
+/// the isolation early or keep it from ending.
+///
+/// The marks make the bidirectional algorithm treat the value as one unit.
+/// But a value is often text nobody here controls -- a name a user chose, a
+/// title from a database -- and a pop-directional-isolate inside it with no
+/// opener of its own would match ours instead and close it. Whatever followed
+/// it in the value would then be out among the surrounding sentence, and an
+/// override there (U+202E, say) reverses the rest of the line: the Trojan
+/// Source trick, aimed at the interface rather than at source code.
+fn writeIsolated(scope: *Scope, v: Value, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    var inner: std.Io.Writer.Allocating = .init(scope.arena);
+    try writeValue(scope, v, &inner.writer);
+    const contained = containIsolates(inner.written());
+    try w.writeAll(first_strong_isolate);
+    try w.writeAll(contained.text);
+    for (0..contained.open) |_| try w.writeAll(pop_directional_isolate);
+    try w.writeAll(pop_directional_isolate);
+}
+
+/// What `containIsolates` leaves: the text, and how many isolates it opens
+/// and does not close.
+pub const Contained = struct {
+    text: []u8,
+    open: usize,
+};
+
+/// Balance the isolates in `text`, in place: drop every
+/// pop-directional-isolate that closes nothing opened inside `text`, and count
+/// the isolates `text` leaves open, for the caller to close where it ends.
+///
+/// Both matter. A pop closes the innermost isolate still open, so a stray one
+/// would close the isolate written around the value, and one the value left
+/// open would take the pop written after the value for its own -- leaving the
+/// outer isolate open, and the rest of the sentence inside it. An isolate the
+/// text opens and closes itself is its own business and is left alone.
+/// Embeddings and overrides need nothing: a pop-directional-isolate closes
+/// every one opened since its isolate began, so ours closes them all.
+///
+/// The scan is over bytes, not decoded characters. U+2066 to U+2069 are
+/// `E2 81 A6` to `E2 81 A9`, and since a renderer resynchronizes on a lead
+/// byte, those three bytes are read as the mark wherever they appear, even
+/// after malformed UTF-8. So each mark is looked for at the end of what has
+/// been kept so far, a byte at a time, rather than in the input: dropping a
+/// pop can join the bytes either side of it into a new one -- `E2 81` then a
+/// dropped pop then `A9` -- and that one has to be seen too.
+pub fn containIsolates(text: []u8) Contained {
+    var depth: usize = 0;
+    var n: usize = 0;
+    for (text) |byte| {
+        text[n] = byte;
+        n += 1;
+        if (n < 3 or text[n - 3] != 0xE2 or text[n - 2] != 0x81) continue;
+        switch (byte) {
+            // LRI, RLI, FSI.
+            0xA6, 0xA7, 0xA8 => depth += 1,
+            // PDI.
+            0xA9 => if (depth > 0) {
+                depth -= 1;
+            } else {
+                n -= 3;
+            },
+            else => {},
+        }
+    }
+    return .{ .text = text[0..n], .open = depth };
+}
+
+test containIsolates {
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "plain", "plain" },
+        // An unopened PDI goes, and an override after it stays inside.
+        .{ "Ada\u{2069}\u{202E}evil", "Ada\u{202E}evil" },
+        .{ "\u{2069}\u{2069}", "" },
+        // An isolate the value opens and closes itself is left alone.
+        .{ "\u{2067}x\u{2069}y", "\u{2067}x\u{2069}y" },
+        // Only the PDI beyond the value's own is dropped.
+        .{ "\u{2068}x\u{2069}\u{2069}y", "\u{2068}x\u{2069}y" },
+        // An isolate left open is closed where the value ends.
+        .{ "\u{2066}x", "\u{2066}x\u{2069}" },
+        .{ "\u{2066}\u{2067}x\u{2069}", "\u{2066}\u{2067}x\u{2069}\u{2069}" },
+        // Embeddings, overrides and PDF need nothing.
+        .{ "\u{202B}x\u{202C}\u{202C}", "\u{202B}x\u{202C}\u{202C}" },
+        // Malformed UTF-8 in front of a PDI does not hide it.
+        .{ "\xF0\u{2069}x", "\xF0x" },
+        // A truncated mark does not hide one that starts inside it.
+        .{ "\xE2\x81\u{2069}x", "\xE2\x81x" },
+        // Dropping a pop cannot join its neighbors into another.
+        .{ "\xE2\x81\u{2069}\xA9", "" },
+        // A truncated mark at the end is not one.
+        .{ "x\xE2\x81", "x\xE2\x81" },
+    };
+    for (cases) |case| {
+        var text: [64]u8 = undefined;
+        @memcpy(text[0..case[0].len], case[0]);
+        const contained = containIsolates(text[0..case[0].len]);
+        var buffer: [64]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        try w.writeAll(contained.text);
+        for (0..contained.open) |_| try w.writeAll(pop_directional_isolate);
+        try std.testing.expectEqualStrings(case[1], w.buffered());
+    }
+}
+
+test "a value cannot end its own isolation" {
+    var bundle: Bundle = try .init(std.testing.allocator, .root);
+    defer bundle.deinit();
+    try bundle.addResource("m = Hello, { $name }!\n", .{}, null);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    var scope: Scope = .{
+        .bundle = &bundle,
+        .arena = arena.allocator(),
+        .gpa = std.testing.allocator,
+        .args = &.{.{ .name = "name", .value = .{ .string = "Ada\u{2069}\u{202E}" } }},
+    };
+    defer scope.deinit();
+
+    var buffer: [64]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try write(&scope, bundle.getMessage("m").?.value.?, &w);
+    try std.testing.expectEqualStrings("Hello, \u{2068}Ada\u{202E}\u{2069}!", w.buffered());
 }
 
 /// Run the bundle's text transform, if it has one.

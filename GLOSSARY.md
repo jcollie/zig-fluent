@@ -35,6 +35,20 @@ A run of a **Resource** the parser could not make an entry of, skipped so the
 rest of the file still loads.
 _Avoid_: syntax error (that is what caused it, not what it is)
 
+**Direction**:
+Whether a locale's script is written right-to-left or left-to-right.
+_Avoid_: RTL-ness, orientation
+
+**Base direction**:
+The **Direction** a pattern's text starts in, taken from its first strong
+character, with interpolated values skipped.
+_Avoid_: paragraph direction, dir
+
+**Isolation**:
+Wrapping each interpolated value so that its **Direction** cannot disturb the
+text around it.
+_Avoid_: bidi marks, wrapping
+
 ### What gets compared
 
 **Bundle**:
