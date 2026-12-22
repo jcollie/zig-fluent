@@ -6,7 +6,7 @@ SPDX-PackageDownloadLocation = "https://git.jcollie.dev/jeff/zig-fluent"
 # Files whose format has nowhere to put a comment, or which are generated and
 # would lose a header the next time they were written.
 [[annotations]]
-path = ["flake.lock", "build.zig.zon", "build.zig.zon.nix", ".gitignore"]
+path = ["flake.lock", "build.zig.zon", "build.zig.zon.nix", "cli/build.zig.zon.nix", ".gitignore"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "© 2026 Jeffrey C. Ollie <jeff@ocjtech.us>"
 SPDX-License-Identifier = "MIT"
@@ -30,7 +30,7 @@ SPDX-FileCopyrightText = "© 2026 Jeffrey C. Ollie <jeff@ocjtech.us>"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "tests/cli/**.ftl"
+path = "cli/tests/**.ftl"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "© 2026 Jeffrey C. Ollie <jeff@ocjtech.us>"
 SPDX-License-Identifier = "MIT"

@@ -17,6 +17,7 @@ const fluent = @import("fluent");
 const ast = fluent.syntax.ast;
 const plural = fluent.plural;
 
+const direction = @import("direction.zig");
 const load = @import("load.zig");
 const bundle_mod = @import("bundle.zig");
 const Bundle = bundle_mod.Bundle;
@@ -93,12 +94,94 @@ const Checker = struct {
         try self.commentsInPattern(d);
         if (d.value) |value| {
             try self.emptyValue(d, value, null);
+            try self.directionControls(d, value, null);
+            try self.baseDirection(d, value, null);
             try bundle_mod.walk(value, self);
         }
         for (d.attributes) |a| {
             try self.emptyValue(d, a.value, a.id);
+            try self.directionControls(d, a.value, a.id);
+            try self.baseDirection(d, a.value, a.id);
             try bundle_mod.walk(a.value, self);
         }
+    }
+
+    /// Where a pattern of `d` is, and what to call it.
+    fn patternAt(d: *const Definition, attribute: ?ast.Identifier) report_mod.Location {
+        return if (attribute) |a| locate(d.file, a.span.start) else d.at();
+    }
+
+    /// The name of a pattern of `d` in a sentence: `message m`, `attribute
+    /// m.title`, `term -t`.
+    fn patternName(self: *Checker, d: *const Definition, attribute: ?ast.Identifier) Allocator.Error![]const u8 {
+        const sigil = if (d.kind == .term) "-" else "";
+        if (attribute) |a| return std.fmt.allocPrint(self.arena, "attribute {s}{s}.{s}", .{ sigil, d.id.name, a.name });
+        return std.fmt.allocPrint(self.arena, "{s} {s}{s}", .{ @tagName(d.kind), sigil, d.id.name });
+    }
+
+    /// Report a directional control that a pattern opens and never closes,
+    /// or closes without having opened. Each variant of a select expression
+    /// is checked on its own, since only one of them is ever shown.
+    fn directionControls(self: *Checker, d: *const Definition, pattern: ast.Pattern, attribute: ?ast.Identifier) Allocator.Error!void {
+        try self.balancePattern(d, pattern, attribute, null);
+    }
+
+    fn balancePattern(self: *Checker, d: *const Definition, pattern: ast.Pattern, attribute: ?ast.Identifier, variant: ?ast.VariantKey) Allocator.Error!void {
+        var balance: direction.Balance = .{};
+        for (pattern.elements) |element| switch (element) {
+            .text => |t| try balance.scan(self.arena, t),
+            .placeable => |e| try self.balanceExpression(d, e, attribute, &balance),
+        };
+        const problem = balance.finish() orelse return;
+
+        const name = try self.patternName(d, attribute);
+        var where: []const u8 = name;
+        if (variant) |key| where = switch (key) {
+            .identifier => |id| try std.fmt.allocPrint(self.arena, "variant [{s}] in {s}", .{ id.name, name }),
+            .number => |n| try std.fmt.allocPrint(self.arena, "variant [{s}] in {s}", .{ n.value, name }),
+        };
+        const code: report_mod.Code = .{ .check = .@"unbalanced-direction-control" };
+        // A variant's key, where it has a place of its own.
+        const at = if (variant) |key| switch (key) {
+            .identifier => |id| locate(d.file, id.span.start),
+            .number => patternAt(d, attribute),
+        } else patternAt(d, attribute);
+        switch (problem) {
+            .unclosed => |c| try self.report.add(at, code, &.{}, "{s} opens {s} and never closes it, so it carries on into whatever follows", .{ where, c.name() }),
+            .stray => |c| try self.report.add(at, code, &.{}, "{s} has {s} closing nothing it opened, so it closes something around it instead", .{ where, c.name() }),
+        }
+    }
+
+    fn balanceExpression(self: *Checker, d: *const Definition, e: *const ast.Expression, attribute: ?ast.Identifier, balance: *direction.Balance) Allocator.Error!void {
+        switch (e.*) {
+            .string_literal => |literal| {
+                var out: std.Io.Writer.Allocating = .init(self.arena);
+                literal.unescape(&out.writer) catch return error.OutOfMemory;
+                try balance.scan(self.arena, out.written());
+            },
+            .placeable => |inner| try self.balanceExpression(d, inner, attribute, balance),
+            .select_expression => |s| for (s.variants) |v| {
+                try self.balancePattern(d, v.value, attribute, v.key);
+            },
+            else => {},
+        }
+    }
+
+    /// Warn when a message's text starts in the direction opposite its
+    /// locale's while having text in both. Only messages: a term is only
+    /// ever interpolated, and so isolated.
+    fn baseDirection(self: *Checker, d: *const Definition, pattern: ast.Pattern, attribute: ?ast.Identifier) Allocator.Error!void {
+        if (d.kind != .message) return;
+        const locale = self.options.locale orelse return;
+        const expected = locale.direction();
+        if (!try direction.wrongBase(self.arena, pattern, expected)) return;
+
+        const name = try self.patternName(d, attribute);
+        const mark, const runs, const other = switch (expected) {
+            .rtl => .{ "U+200F RIGHT-TO-LEFT MARK", "right to left", "left to right" },
+            .ltr => .{ "U+200E LEFT-TO-RIGHT MARK", "left to right", "right to left" },
+        };
+        try self.report.add(patternAt(d, attribute), .{ .check = .@"opposite-base-direction" }, &.{}, "{s} starts {s} though {s} runs {s}, so where direction is taken from the text it is laid out backwards; start it with {s}", .{ name, other, locale.tag(), runs, mark });
     }
 
     fn emptyValue(self: *Checker, d: *const Definition, pattern: ast.Pattern, attribute: ?ast.Identifier) Allocator.Error!void {
@@ -512,6 +595,44 @@ test "an indented # is text, not a comment" {
         \\t.ftl:3:5: warning[comment-in-pattern]: this indented line is text in attribute m.first, not a comment; a comment starts in the first column
         \\t.ftl:6:5: warning[comment-in-pattern]: this indented line is text in n, not a comment; a comment starts in the first column
         \\0 errors, 2 warnings
+        \\
+    );
+}
+
+test "directional controls a pattern leaves unbalanced" {
+    try expectFindings(
+        \\balanced = a ‫b‬ c { "\\u2067" }x{ "\\u2069" }
+        \\open = name: ⁧
+        \\stray = done⁩
+        \\m = ok
+        \\    .title = ‮evil
+        \\s = { $kind ->
+        \\    [short] ‬
+        \\   *[long] fine
+        \\ }
+        \\
+    , null, false,
+        \\t.ftl:2:1: error[unbalanced-direction-control]: message open opens U+2067 RIGHT-TO-LEFT ISOLATE and never closes it, so it carries on into whatever follows
+        \\t.ftl:3:1: error[unbalanced-direction-control]: message stray has U+2069 POP DIRECTIONAL ISOLATE closing nothing it opened, so it closes something around it instead
+        \\t.ftl:5:6: error[unbalanced-direction-control]: attribute m.title opens U+202E RIGHT-TO-LEFT OVERRIDE and never closes it, so it carries on into whatever follows
+        \\t.ftl:7:6: error[unbalanced-direction-control]: variant [short] in message s has U+202C POP DIRECTIONAL FORMATTING closing nothing it opened, so it closes something around it instead
+        \\4 errors, 0 warnings
+        \\
+    );
+}
+
+test "a message that starts against its locale's direction" {
+    try expectFindings(
+        \\-brand = Firefox
+        \\wrong = Firefox הוא דפדפן
+        \\right = הדפדפן Firefox
+        \\term-first = { -brand } הוא דפדפן
+        \\marked = ‏Firefox הוא דפדפן
+        \\latin = Firefox
+        \\
+    , "he", false,
+        \\t.ftl:2:1: warning[opposite-base-direction]: message wrong starts left to right though he runs right to left, so where direction is taken from the text it is laid out backwards; start it with U+200F RIGHT-TO-LEFT MARK
+        \\0 errors, 1 warning
         \\
     );
 }

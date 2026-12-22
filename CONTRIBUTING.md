@@ -23,16 +23,18 @@ CI runs these, and a change should pass all of them:
 
 ```console
 $ reuse lint
-$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
+$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg --exclude cli/zig-pkg .
 $ zig build test --summary all
 $ zig build conformance
+$ zig build cli
 $ zig build check
 $ zig build test-abi
 ```
 
 `zig build conformance` fetches three external corpora the first time it runs.
-`zig build check` compiles what no test runs: the fuzz driver, the examples, the
-C library and the command-line tool.
+`zig build check` compiles what no test runs: the fuzz driver, the examples and
+the C library. `zig build cli` builds and tests the command-line tool, in
+`cli/`.
 
 ## How the project is laid out
 
@@ -43,9 +45,9 @@ C library and the command-line tool.
 | `src/c.zig`, `src/c_types.zig`, `include/fluent.h` | the C API: its functions, its types, and the hand-written header |
 | `docs/` | longer documents for contributors, such as the playbook for the 1.0 ABI |
 | `abi/` | the C ABI goldens `zig build test-abi` checks against; rewritten only by `zig build update-abi` |
-| `src/cli/` | the `fluent` command-line tool |
+| `cli/` | the `fluent` command-line tool, a project of its own so that zig-bidi stays out of the library's manifest |
 | `src/cldr/` | tables generated from CLDR by `zig build gen-cldr`; never edit by hand |
-| `tests/` | tests from outside the library, the fuzz targets, and the CLI fixtures |
+| `tests/` | tests from outside the library, and the fuzz targets |
 | `conformance/`, `cldr/` | projects of their own, with their own manifests, for the heavy dependencies |
 | `examples/` | the example programs and the translations they share |
 
@@ -55,6 +57,11 @@ rather than synonyms.
 
 ## Conventions
 
+- **The library's manifest declares only what the library needs.** A
+  dependency there, even a lazy one, is written by zon2nix into the Nix
+  expression of every package downstream. Something only the tool, the
+  conformance suites or the CLDR generator needs goes in `cli/`,
+  `conformance/` or `cldr/`'s manifest instead.
 - **Licensing.** Everything is MIT and follows [REUSE](https://reuse.software/).
   A new source file starts with the two SPDX lines the others have. A file that
   cannot hold a header gets an annotation in `REUSE.toml` instead.
@@ -133,9 +140,9 @@ minor release changes every node in `abi/symbols.txt`, and needs the same.
 ## Tests
 
 - **Unit tests** sit next to the code they test, as `test` blocks.
-- **The command-line tool** is tested end to end by `tests/cli/cases.zon`. Each
+- **The command-line tool** is tested end to end by `cli/tests/cases.zon`. Each
   case gives the arguments, standard input, exit status, and the exact stdout
-  and stderr, and runs from inside `tests/cli/`. When output changes on purpose,
+  and stderr, and runs from inside `cli/tests/`. When output changes on purpose,
   run the command there, read what it prints, and paste it in. Don't paste
   output you haven't read.
 - **Conformance.** `zig build conformance` checks against Fluent's reference

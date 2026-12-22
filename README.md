@@ -297,8 +297,8 @@ goldens committed in `abi/`, and fails on anything that isn't an addition.
 
 ## Checking translations: the `fluent` tool
 
-`zig build` also installs `fluent`, a command-line tool for the people who
-write and ship `.ftl` files, whatever language their program is in. It does
+`fluent` is a command-line tool for the people who write and ship `.ftl` files,
+whatever language their program is in. It does
 for Fluent roughly what `msgfmt --check` and `msgcmp` do for gettext.
 
 ```console
@@ -309,7 +309,10 @@ $ fluent fmt locales/fi                             # rewrite in canonical layou
 ```
 
 A path may be a file or a directory, which is searched for `.ftl` files. `zig
-build run -- check …` runs it without installing anything.
+build run -- check …` runs it without installing anything. The tool is a project
+of its own, in `cli/`, so that the Unicode Bidirectional Algorithm it needs for
+`opposite-base-direction` is no dependency of the library: `zig build install`
+inside `cli/` installs it, and the Nix package carries both.
 
 **`check`** treats the files it is given as one bundle, the way a program that
 loads them together sees them, and reports what loading them would quietly
@@ -405,9 +408,11 @@ a name:
 | `cyclic-reference` | error | check | a pattern refers back to itself, directly or through others |
 | `no-value` | error | check | `{ name }` refers to a message that has attributes but no value to show |
 | `invalid-plural-category` | error | check | a variant like `[few]` in a select on a number, in a language with no such category, so it is never chosen |
+| `unbalanced-direction-control` | error | check | a pattern opens a directional embedding, override or isolate (U+202A–U+202E, U+2066–U+2069) and never closes it, so it carries on past the message, or closes one it never opened, so it closes something around the message instead |
 | `unused-term` | warning | check | a term nothing refers to |
 | `empty-value` | warning | check | a message or attribute whose text is empty or only whitespace |
 | `comment-in-pattern` | warning | check | an indented line starting with `#` inside a message or term: it looks like a comment, but the grammar makes it part of the text above it |
+| `opposite-base-direction` | warning | check | a message with text in both directions starts in the direction opposite its language's: `Firefox הוא דפדפן` in Hebrew. Wherever a paragraph's direction is taken from its first strong character, it is laid out backwards. Starting it with U+200F RIGHT-TO-LEFT MARK, or U+200E for a left-to-right language, fixes it. Interpolations are skipped, since isolation hides them from that rule |
 | `missing-plural-category` | warning | check, with `--pedantic` | the language has a plural category the select has no variant for, so the default variant is shown |
 | `missing-file` | error | compare | the reference has a file the translation does not |
 | `missing-message` | error | compare | the reference has a message the translation does not |
@@ -945,16 +950,17 @@ $ zig build conformance            # the three external corpora, in conformance/
 $ zig build c                      # just the C library, header and .pc file
 $ zig build test-abi               # the C ABI against the goldens in abi/
 $ zig build check                  # compile everything without running it
+$ zig build cli                    # the command-line tool's tests, in cli/
 $ zig build run -- check FILE      # the command-line tool
-$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
+$ zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg --exclude cli/zig-pkg .
 $ zig build docs-serve             # read the API documentation at :8000
 $ zig build fuzz --fuzz            # Zig's fuzzer, with a web interface
 $ zig build fuzz-run -- --seconds 60
 ```
 
-`zig build test` also runs the command-line tool over the fixtures in
-`tests/cli/`, checking what each run prints and the status it exits with against
-`tests/cli/cases.zon`.
+`zig build cli` runs the command-line tool's unit tests, and runs the tool over
+the fixtures in `cli/tests/`, checking what each run prints and the status it
+exits with against `cli/tests/cases.zon`.
 
 `zig build test` also compiles `tests/c_api.c` with a C compiler against the
 installed header and links it against the static library. The tests inside
@@ -970,14 +976,15 @@ machine can build all of them: the Linux runners build the plain C and the two
 GTK ones and run the Swift wrapper's tests, the macOS runner builds the SwiftUI
 application, and the Windows runner builds the Win32 one.
 
-Two things are projects of their own, in `conformance/` and `cldr/`, each with a
-manifest of its own. What they depend on is heavy — two monorepos and a spec
-repository in the first, 132 MB of Unicode data in the second — and none of it
-is anything a consumer of this library reads. Keeping those dependencies in
-their own manifests keeps them out of this one, and so out of anything
-generated from it. `zig build conformance` and `zig build gen-cldr` run them
-from here; each also builds on its own with `zig build` from inside its
-directory.
+Three things are projects of their own, in `conformance/`, `cldr/` and `cli/`,
+each with a manifest of its own. What they depend on — two monorepos and a spec
+repository in the first, 132 MB of Unicode data in the second, zig-bidi in the
+third — is nothing a consumer of this library reads. Keeping those dependencies
+in their own manifests keeps them out of this one, and so out of anything
+generated from it: a dependency in this manifest, even a lazy one, is written
+into the Nix expression of every package downstream. `zig build conformance`,
+`zig build gen-cldr` and `zig build cli` run them from here; each also builds on
+its own with `zig build` from inside its directory.
 
 ### Conformance corpora
 
@@ -1149,6 +1156,9 @@ one so that the cost falls on whoever runs that step.
 
 `zig build gen-cldr -Dcldr` adds the three CLDR packages, 132 MB unpacked, from
 `cldr/`'s manifest for the same reason.
+
+`zig build cli` and `zig build run` add `zig-bidi`, 300 KB, from `cli/`'s: the
+bidirectional algorithm the command-line tool needs and the library does not.
 
 ## References cited
 

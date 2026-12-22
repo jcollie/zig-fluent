@@ -38,6 +38,8 @@ pub const Check = enum {
     @"empty-value",
     @"missing-plural-category",
     @"comment-in-pattern",
+    @"unbalanced-direction-control",
+    @"opposite-base-direction",
 
     // -- compare -------------------------------------------------------------
     @"missing-file",
@@ -57,6 +59,7 @@ pub const Check = enum {
             .@"empty-value",
             .@"missing-plural-category",
             .@"comment-in-pattern",
+            .@"opposite-base-direction",
             .@"obsolete-file",
             .@"obsolete-message",
             .@"obsolete-attribute",

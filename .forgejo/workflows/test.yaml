@@ -21,10 +21,16 @@ jobs:
         run: nix develop -c reuse lint
 
       - name: Check Zig formatting compliance
-        run: nix develop -c zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg .
+        run: nix develop -c zig fmt --check --exclude zig-pkg --exclude cldr/zig-pkg --exclude conformance/zig-pkg --exclude cli/zig-pkg .
 
       - name: Test
         run: nix develop -c zig build test --summary all
+
+      # `fluent`, the command-line tool: its unit tests and its end-to-end
+      # cases. It is `cli/`, a project of its own, so that zig-bidi stays out
+      # of the library's manifest and out of everything generated from it.
+      - name: Command-line tool
+        run: nix develop -c zig build cli
 
       # The three corpora this library is measured against, which live in
       # `conformance/` -- a project of its own, so that two monorepos and a

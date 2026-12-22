@@ -7,11 +7,12 @@
         // One dependency. Win32 and CoreFoundation are declared by hand in
         // `src/windows.zig` and `src/darwin.zig` rather than taken from a
         // bindings package, so that nothing using this library inherits one.
-        // The corpora
-        // this library is measured against and the CLDR data its tables are
-        // generated from are each a project of their own, in `conformance/`
-        // and `cldr/`, so that nothing here -- and nothing generated from
-        // here -- carries 139 MB that a consumer of the library never reads.
+        // The corpora this library is measured against, the CLDR data its
+        // tables are generated from, and the command-line tool with the
+        // bidirectional algorithm it needs are each a project of their own,
+        // in `conformance/`, `cldr/` and `cli/`, so that nothing here -- and
+        // nothing generated from here -- carries what a consumer of the
+        // library never reads.
         .datetime = .{
             .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#7c6f2d07e5425377c6e65a5d08fd4ad49c56b8ec",
             .hash = "datetime-0.2.0-6-va780-SQD89lAOCqX4Ui66e65P4C4EdwDRMvPHh_xq",
@@ -28,9 +29,10 @@
         "src",
         "tests",
         "tools",
-        // The two projects of their own. Their manifests are what hold the
-        // heavy dependencies; see the comment above.
+        // The projects of their own. Their manifests are what hold the
+        // dependencies the library does not need; see the comment above.
         "cldr",
+        "cli",
         "conformance",
         "LICENSES",
         "REUSE.toml",

@@ -1,0 +1,32 @@
+// SPDX-FileCopyrightText: © 2026 Jeffrey C. Ollie <jeff@ocjtech.us>
+// SPDX-License-Identifier: MIT
+
+.{
+    .name = .fluent_cli,
+    .version = "0.0.0",
+    .fingerprint = 0xa26f2db87eb66eea, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // The library the tool checks translations for, taken from the
+        // checkout this sits in rather than fetched, so the two are always
+        // the same code.
+        .fluent = .{
+            .path = "..",
+        },
+        // The Unicode Bidirectional Algorithm, and the reason this is a
+        // project of its own: `opposite-base-direction` needs a paragraph's
+        // direction, which the library never does. Declared in the library's
+        // manifest, even as a lazy dependency, it would be written into the
+        // Nix expression of every package downstream of the library.
+        .bidi = .{
+            .url = "git+https://git.jcollie.dev/jeff/zig-bidi.git#443ab621f429d94e3f742d08e54f8f94b9d70970",
+            .hash = "bidi-0.1.0-dev-irEy5SAiBAC8vkgGEHjqCbWFLn2J8b6G_j_Io80s--LV",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+    },
+}

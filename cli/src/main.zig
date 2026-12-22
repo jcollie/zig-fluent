@@ -410,4 +410,5 @@ test {
     _ = fmt;
     _ = report_mod;
     _ = @import("bundle.zig");
+    _ = @import("direction.zig");
 }
