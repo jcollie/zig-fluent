@@ -83,6 +83,9 @@ pub const Args = value_mod.Args;
 /// A BCP 47 language tag, reduced to the subtags CLDR keys its data by.
 pub const Locale = @import("locale.zig").Locale;
 
+/// Which way a locale's script runs, as `Locale.direction` reports it.
+pub const Direction = @import("locale.zig").Direction;
+
 /// One locale per formatting category, which a user may set separately from
 /// the language they read.
 pub const Categories = @import("locale.zig").Categories;

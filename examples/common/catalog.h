@@ -64,6 +64,16 @@ size_t catalog_len(const catalog *cat);
 const char *catalog_tag(const catalog *cat, size_t index);
 
 /*
+ * Which way the nth translation's script runs.
+ *
+ * A window showing a right-to-left translation is mirrored as a whole --
+ * the menu on the right, the labels ahead of the controls they name, reading
+ * from the right -- and not only the text inside it, so this is what each
+ * toolkit's own direction is set from.
+ */
+fluent_direction catalog_direction(const catalog *cat, size_t index);
+
+/*
  * The nth translation's name for its own language: "Deutsch", not "German".
  *
  * It comes from the `language-name` message inside the translation itself,

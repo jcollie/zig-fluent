@@ -151,9 +151,18 @@ static void refresh(GreetingWindow *self)
 
 	catalog_clear_errors(self->cat);
 
+	/*
+	 * The whole interface mirrors for a right-to-left translation, not
+	 * only the text in it. GTK applies a new default direction to every
+	 * widget that has not been given one of its own, including those
+	 * already on screen.
+	 */
+	bool rtl = catalog_direction(self->cat, self->index) == FLUENT_DIRECTION_RTL;
+	gtk_widget_set_default_direction(rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
+
 	if (self->smoke)
-		printf("%s (%s)\n", catalog_endonym(self->cat, self->index),
-		       catalog_tag(self->cat, self->index));
+		printf("%s (%s, %s)\n", catalog_endonym(self->cat, self->index),
+		       catalog_tag(self->cat, self->index), rtl ? "rtl" : "ltr");
 
 	double count = gtk_spin_button_get_value(
 		GTK_SPIN_BUTTON(self->count_spin));

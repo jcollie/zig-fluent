@@ -27,6 +27,9 @@ pub const Tag = extern struct {
     pub const unset: Tag = .{ .text = @splat(0) };
 };
 
+/// `fluent_direction`: which way a locale's script runs.
+pub const Direction = enum(c_int) { ltr = 0, rtl = 1, _ };
+
 /// `fluent_categories`: one tag per formatting category.
 pub const Categories = extern struct {
     messages: Tag,
@@ -166,6 +169,7 @@ pub const TypeDecl = struct {
 /// Every type in `fluent.h`. A new one goes here, or the parity test fails.
 pub const type_decls = [_]TypeDecl{
     .{ .c = "fluent_tag", .zig = Tag },
+    .{ .c = "fluent_direction", .zig = Direction, .prefix = "FLUENT_DIRECTION_", .sentinel = "FLUENT_DIRECTION_MAX_VALUE" },
     .{ .c = "fluent_categories", .zig = Categories },
     .{ .c = "fluent_error_kind", .zig = ErrorKind, .prefix = "FLUENT_ERROR_", .sentinel = "FLUENT_ERROR_MAX_VALUE" },
     .{ .c = "fluent_errors", .zig = CErrors },

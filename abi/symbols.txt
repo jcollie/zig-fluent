@@ -35,6 +35,7 @@ fluent_number_options_init@FLUENT_0.5
 fluent_preferred_locales@FLUENT_0.5
 fluent_string_free@FLUENT_0.5
 fluent_string_len@FLUENT_0.5
+fluent_tag_direction@FLUENT_0.5
 fluent_tag_from_posix_name@FLUENT_0.5
 fluent_tag_parse@FLUENT_0.5
 fluent_version@FLUENT_0.5

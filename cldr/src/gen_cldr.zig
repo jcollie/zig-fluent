@@ -65,6 +65,7 @@ pub fn main(init: std.process.Init) !void {
     try generateNumbers(arena, io, core, numbers, out_dir);
     try generateDates(arena, io, core, dates, out_dir);
     try generateLikely(arena, io, core, out_dir);
+    try generateScripts(arena, io, core, out_dir);
 }
 
 // -- plural rules ------------------------------------------------------------
@@ -1530,6 +1531,44 @@ fn generateLikely(arena: Allocator, io: std.Io, core: std.Io.Dir, out_dir: std.I
 
     try writeFormatted(arena, io, out_dir, "likely.zig", out.written());
     std.debug.print("gen-cldr: likely subtags: {d} entries\n", .{entries.items.len});
+}
+
+// -- scripts -----------------------------------------------------------------
+
+/// Write `src/cldr/scripts.zig`: the scripts written right to left, from
+/// CLDR's script metadata. With likely subtags, that is what says `ar` and
+/// `he` are right-to-left languages while `az` is not and `az-Arab` is.
+fn generateScripts(arena: Allocator, io: std.Io, core: std.Io.Dir, out_dir: std.Io.Dir) !void {
+    const text = try core.readFileAlloc(io, "scriptMetadata.json", arena, .limited(1 << 20));
+    const parsed = try std.json.parseFromSlice(std.json.Value, arena, text, .{});
+    const table = parsed.value.object.get("scriptMetadata").?.object;
+
+    var rtl: std.ArrayList([]const u8) = .empty;
+    var it = table.iterator();
+    while (it.next()) |entry| {
+        const flag = entry.value_ptr.*.object.get("rtl") orelse continue;
+        if (std.mem.eql(u8, flag.string, "YES")) try rtl.append(arena, entry.key_ptr.*);
+    }
+    std.mem.sort([]const u8, rtl.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+
+    var out: std.Io.Writer.Allocating = .init(arena);
+    const w = &out.writer;
+    try writeHeader(w, "CLDR's script metadata: which scripts are written right to left.");
+    try w.writeAll(
+        \\/// ISO 15924 codes of the scripts written right to left, sorted for a
+        \\/// binary search.
+        \\pub const rtl: []const []const u8 = &.{
+        \\
+    );
+    for (rtl.items) |code| try w.print("    \"{s}\",\n", .{code});
+    try w.writeAll("};\n");
+
+    try writeFormatted(arena, io, out_dir, "scripts.zig", out.written());
+    std.debug.print("gen-cldr: right-to-left scripts: {d}\n", .{rtl.items.len});
 }
 
 /// The language subtag of a CLDR tag, which CLDR always writes first.

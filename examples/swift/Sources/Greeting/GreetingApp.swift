@@ -51,6 +51,7 @@ final class Model {
 	var count: Int = 1 { didSet { refresh() } }
 
 	private(set) var title = ""
+	private(set) var layoutDirection: LayoutDirection = .leftToRight
 	private(set) var languageLabel = ""
 	private(set) var countLabel = ""
 	private(set) var welcome = ""
@@ -109,6 +110,11 @@ final class Model {
 	func refresh() {
 		guard let catalog else { return }
 		catalog.errors.removeAll()
+
+		// The whole window mirrors for a right-to-left translation, not
+		// only the text in it.
+		layoutDirection = Fluent.direction(of: catalog.translations[index].tag) == .rightToLeft
+			? .rightToLeft : .leftToRight
 
 		title = catalog.format("window-title", in: index) ?? "—"
 		languageLabel = catalog.format("language-label", in: index) ?? "—"

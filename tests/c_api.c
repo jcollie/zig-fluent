@@ -117,6 +117,17 @@ static void test_tags(void)
 	check(!fluent_tag_from_posix_name("C", &tag),
 	      "and C asks for no translation at all");
 
+	/* Direction comes from the script, likely or stated. */
+	check(fluent_tag_parse("he", &tag) &&
+		      fluent_tag_direction(&tag) == FLUENT_DIRECTION_RTL,
+	      "Hebrew is right to left");
+	check(fluent_tag_parse("az-Arab", &tag) &&
+		      fluent_tag_direction(&tag) == FLUENT_DIRECTION_RTL,
+	      "and so is Azerbaijani in Arabic script");
+	check(fluent_tag_parse("az", &tag) &&
+		      fluent_tag_direction(&tag) == FLUENT_DIRECTION_LTR,
+	      "but not in its likely script");
+
 	/* The longest tag CLDR keys anything by still fits, NUL and all. */
 	check(fluent_tag_parse("und-Latn-419", &tag), "a full tag parses");
 	check_borrowed(tag.text, "und-Latn-419", "and fills FLUENT_TAG_MAX");

@@ -292,6 +292,51 @@ pub const Locale = struct {
         return parse(w.buffered()) catch self.*;
     }
 
+    /// Which way text in this locale runs, from the script it is written in:
+    /// its own script subtag, or the one CLDR's likely subtags give it.
+    ///
+    /// This is what an application sets its window's direction from --
+    /// `gtk_widget_set_default_direction`, `WS_EX_LAYOUTRTL`, SwiftUI's
+    /// `layoutDirection` -- so that the whole interface mirrors, and not only
+    /// the text inside it. It is a property of the script rather than of the
+    /// language: Azerbaijani is left to right, and `az-Arab` is not. A locale
+    /// whose script cannot be worked out is taken to be left to right.
+    pub fn direction(self: *const Locale) Direction {
+        const scripts = @import("cldr/scripts.zig");
+        const code = self.maximize().script() orelse return .ltr;
+        const found = std.sort.binarySearch([]const u8, scripts.rtl, code, struct {
+            fn order(key: []const u8, item: []const u8) std.math.Order {
+                return std.mem.order(u8, key, item);
+            }
+        }.order);
+        return if (found != null) .rtl else .ltr;
+    }
+
+    test direction {
+        const cases = [_]struct { []const u8, Direction }{
+            .{ "ar", .rtl },
+            .{ "ar-EG", .rtl },
+            .{ "he", .rtl },
+            .{ "fa-IR", .rtl },
+            .{ "ur", .rtl },
+            .{ "en", .ltr },
+            .{ "fi", .ltr },
+            .{ "zh-TW", .ltr },
+            // The script decides, not the language.
+            .{ "az", .ltr },
+            .{ "az-Arab", .rtl },
+            .{ "pa-Arab", .rtl },
+            .{ "pa", .ltr },
+            // Nothing known about it at all.
+            .{ "qaa", .ltr },
+        };
+        for (cases) |case| {
+            const locale = try Locale.parse(case[0]);
+            try testing.expectEqual(case[1], locale.direction());
+        }
+        try testing.expectEqual(Direction.ltr, Locale.root.direction());
+    }
+
     test maximize {
         const cases = [_]struct { in: []const u8, out: []const u8 }{
             .{ .in = "zh", .out = "zh-Hans-CN" },
@@ -313,6 +358,14 @@ pub const Locale = struct {
             try testing.expectEqualStrings(case.out, locale.maximize().tag());
         }
     }
+};
+
+/// Which way a locale's script runs.
+pub const Direction = enum {
+    /// Left to right, as Latin, Cyrillic and most scripts are.
+    ltr,
+    /// Right to left, as Arabic and Hebrew are.
+    rtl,
 };
 
 /// One locale per formatting category.

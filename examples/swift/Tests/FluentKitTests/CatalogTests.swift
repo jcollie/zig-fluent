@@ -107,6 +107,16 @@ final class CatalogTests: XCTestCase {
 		XCTAssertEqual(Fluent.negotiate(["sr-Latn"], among: ["sr", "sr-Latn"]), [1])
 	}
 
+	/// Direction is the script's: Hebrew and Arabic-script Azerbaijani run
+	/// right to left, Azerbaijani in its likely Latin script does not.
+	func testDirectionComesFromTheScript() {
+		XCTAssertEqual(Fluent.direction(of: "he"), .rightToLeft)
+		XCTAssertEqual(Fluent.direction(of: "az-Arab"), .rightToLeft)
+		XCTAssertEqual(Fluent.direction(of: "az"), .leftToRight)
+		XCTAssertEqual(Fluent.direction(of: "fi"), .leftToRight)
+		XCTAssertEqual(Fluent.direction(of: "not a tag"), .leftToRight)
+	}
+
 	/// The edges: nothing asked for, nothing shipped, and a tag that is not
 	/// a tag at all.
 	func testNegotiationEdges() {

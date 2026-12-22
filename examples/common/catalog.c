@@ -169,6 +169,14 @@ const char *catalog_tag(const catalog *cat, size_t index)
 	return fluent_bundle_locale(cat->bundles[index]);
 }
 
+fluent_direction catalog_direction(const catalog *cat, size_t index)
+{
+	fluent_tag tag;
+	if (!fluent_tag_parse(catalog_tag(cat, index), &tag))
+		return FLUENT_DIRECTION_LTR;
+	return fluent_tag_direction(&tag);
+}
+
 const char *catalog_endonym(const catalog *cat, size_t index)
 {
 	if (index >= SHIPPED_LEN) return "";

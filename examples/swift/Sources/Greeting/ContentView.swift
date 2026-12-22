@@ -23,6 +23,7 @@ struct ContentView: View {
 		.padding(20)
 		.frame(width: 420, alignment: .leading)
 		.navigationTitle(model.title)
+		.environment(\.layoutDirection, model.layoutDirection)
 	}
 
 	/// Every entry under its own name, read out of the translation itself, so

@@ -193,6 +193,35 @@ static void say(app *self, HWND control, const char *id, const fluent_args *args
 	set_text(control, text);
 }
 
+/* Set or clear WS_EX_LAYOUTRTL on one window. */
+static void set_layout(HWND window, bool rtl)
+{
+	LONG_PTR ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
+	LONG_PTR want = rtl ? (ex | WS_EX_LAYOUTRTL) : (ex & ~(LONG_PTR)WS_EX_LAYOUTRTL);
+	if (want != ex) SetWindowLongPtrW(window, GWL_EXSTYLE, want);
+}
+
+static BOOL CALLBACK set_child_layout(HWND child, LPARAM rtl)
+{
+	set_layout(child, rtl != 0);
+	return TRUE;
+}
+
+/*
+ * Mirror the window, and every control in it, for a right-to-left
+ * translation: the coordinates of everything inside run from the right, so
+ * the layout code below places controls as it always does and Windows flips
+ * the result. A control takes the style at creation from its parent and does
+ * not follow it afterwards, which is why each one is set here too.
+ */
+static void apply_direction(app *self, bool rtl)
+{
+	if (self->window == NULL) return;
+	set_layout(self->window, rtl);
+	EnumChildWindows(self->window, set_child_layout, rtl);
+	InvalidateRect(self->window, NULL, TRUE);
+}
+
 /*
  * Regenerate every string on screen from the current translation.
  *
@@ -204,9 +233,12 @@ static void refresh(app *self)
 {
 	catalog_clear_errors(self->cat);
 
+	bool rtl = catalog_direction(self->cat, self->index) == FLUENT_DIRECTION_RTL;
+	apply_direction(self, rtl);
+
 	if (self->smoke)
-		printf("%s (%s)\n", catalog_endonym(self->cat, self->index),
-		       catalog_tag(self->cat, self->index));
+		printf("%s (%s, %s)\n", catalog_endonym(self->cat, self->index),
+		       catalog_tag(self->cat, self->index), rtl ? "rtl" : "ltr");
 
 	double count = (double)self->count;
 

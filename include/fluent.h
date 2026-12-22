@@ -163,6 +163,23 @@ bool fluent_tag_parse(const char *text, fluent_tag *out);
  */
 bool fluent_tag_from_posix_name(const char *name, fluent_tag *out);
 
+typedef enum FLUENT_ENUM_TYPED {
+	FLUENT_DIRECTION_LTR = 0,
+	FLUENT_DIRECTION_RTL = 1,
+	FLUENT_DIRECTION_MAX_VALUE = FLUENT_ENUM_MAX_VALUE
+} fluent_direction;
+
+/*
+ * Which way text in this locale runs, from the script it is written in: its
+ * own script subtag, or the one CLDR's likely subtags give it. "ar" and "he"
+ * are right to left, "az" is left to right, and "az-Arab" is right to left.
+ *
+ * This is what to set a window's direction from, so that the whole interface
+ * mirrors and not only the text in it. A tag whose script cannot be worked
+ * out, the empty tag included, is left to right.
+ */
+fluent_direction fluent_tag_direction(const fluent_tag *tag);
+
 /*
  * The locales this user would like, best first.
  *

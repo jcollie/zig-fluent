@@ -539,6 +539,11 @@ cannot:
   hands each character to the font, so an interpolation comes out wrapped in
   two boxes — and `examples/win32` turns them off for the same reason a
   terminal example does.
+- **Window direction.** Each sets its toolkit's own direction from the chosen
+  translation's: `gtk_widget_set_default_direction` in GTK, SwiftUI's
+  `layoutDirection`, and `WS_EX_LAYOUTRTL` on the window and each control in
+  Win32. None of the shipped translations is right to left, so the smoke runs
+  print `ltr` beside each one and the mirrored layout is not exercised.
 
 `examples/common/catalog.c` is the half of such a program that has no toolkit in
 it — reading the files, negotiating, formatting, collecting errors — and the two
@@ -616,6 +621,13 @@ Simplified, so neither is offered to someone who asked for `sr-Latn` or
 `zh-TW`. Everything one requested locale matches comes before anything the next
 one does, so the user's order outranks the closeness of the match.
 `examples/greeting.zig` shows the whole thing in one program.
+
+Once a translation is chosen, `locale.direction()` says which way its script
+runs, `.ltr` or `.rtl`, from CLDR's script metadata and likely subtags: `ar`
+and `he` are right to left, `az` is left to right and `az-Arab` is not. An
+application sets its window's direction from it, so that the whole interface
+mirrors for a right-to-left language and not only the text inside it. From C
+it is `fluent_tag_direction`.
 
 **The environment is asked first on every platform**, Windows and macOS
 included, because a shell that sets `LANG` was set up on purpose — somebody

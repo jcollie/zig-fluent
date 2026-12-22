@@ -167,6 +167,14 @@ pub export fn fluent_tag_parse(text: [*:0]const u8, out: ?*Tag) bool {
     return true;
 }
 
+pub export fn fluent_tag_direction(tag: *const Tag) types.Direction {
+    const locale = fluent.Locale.parse(tagText(tag)) catch return .ltr;
+    return switch (locale.direction()) {
+        .ltr => .ltr,
+        .rtl => .rtl,
+    };
+}
+
 pub export fn fluent_tag_from_posix_name(name: [*:0]const u8, out: ?*Tag) bool {
     const locale = fluent.posix.fromName(span(name)) orelse return false;
     if (out) |slot| slot.* = tagFrom(locale);
@@ -1046,6 +1054,18 @@ test "negotiation through the C API" {
     try testing.expect(fluent_tag_parse("ja", &japanese));
     try testing.expectEqualSlices(usize, &.{0}, out[0..fluent_negotiate(@ptrCast(&japanese), 1, &available, 5, 0, &out, 1)]);
     try testing.expectEqual(@as(usize, 0), fluent_negotiate(&requested, 2, &available, 5, 0, &out, 0));
+}
+
+test fluent_tag_direction {
+    var tag: Tag = undefined;
+    try testing.expect(fluent_tag_parse("ar-EG", &tag));
+    try testing.expectEqual(types.Direction.rtl, fluent_tag_direction(&tag));
+    try testing.expect(fluent_tag_parse("az-Arab", &tag));
+    try testing.expectEqual(types.Direction.rtl, fluent_tag_direction(&tag));
+    try testing.expect(fluent_tag_parse("fi", &tag));
+    try testing.expectEqual(types.Direction.ltr, fluent_tag_direction(&tag));
+    // The empty tag is the header's "not set", and is left to right.
+    try testing.expectEqual(types.Direction.ltr, fluent_tag_direction(&Tag.unset));
 }
 
 // -- header parity -------------------------------------------------------------

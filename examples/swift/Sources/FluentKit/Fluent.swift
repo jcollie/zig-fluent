@@ -114,6 +114,17 @@ public enum Fluent {
 		return Array(order.prefix(found))
 	}
 
+	/// Which way text in a locale runs, from the script it is written in.
+	public enum Direction { case leftToRight, rightToLeft }
+
+	/// Which way `locale`'s script runs: what a window's layout direction
+	/// is set from, so that the whole interface mirrors and not only the
+	/// text in it. A tag that does not parse is left to right.
+	public static func direction(of locale: String) -> Direction {
+		var tag = tag(locale)
+		return fluent_tag_direction(&tag) == FLUENT_DIRECTION_RTL ? .rightToLeft : .leftToRight
+	}
+
 	/// A tag as the C API holds it, or an empty one -- which matches
 	/// nothing -- when `text` is not a language tag.
 	private static func tag(_ text: String) -> fluent_tag {

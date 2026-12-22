@@ -4,6 +4,9 @@
   "types": {
     "fluent_tag": { "kind": "struct", "sized": false, "size": 13, "align": 1, "fields": [
       { "name": "text", "offset": 0, "size": 13 } ] },
+    "fluent_direction": { "kind": "enum", "size": 4, "values": {
+      "FLUENT_DIRECTION_LTR": 0,
+      "FLUENT_DIRECTION_RTL": 1 } },
     "fluent_categories": { "kind": "struct", "sized": false, "size": 52, "align": 1, "fields": [
       { "name": "messages", "offset": 0, "size": 13 },
       { "name": "numeric", "offset": 13, "size": 13 },
