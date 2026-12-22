@@ -1172,6 +1172,11 @@ bidirectional algorithm the command-line tool needs and the library does not.
   <https://github.com/projectfluent/fluent-rs>
 - Project Fluent. *@fluent/langneg: language negotiation for Fluent*.
   <https://github.com/projectfluent/fluent.js/tree/main/fluent-langneg>
+- Project Fluent. (2017, February 24). *BiDi in Fluent*. projectfluent/fluent
+  wiki. <https://github.com/projectfluent/fluent/wiki/BiDi-in-Fluent>
+- Goregaokar, M., and R. Leroy, eds. (2026). *Unicode Standard Annex #9: Unicode
+  Bidirectional Algorithm* (Revision 52). Unicode Consortium.
+  <https://www.unicode.org/reports/tr9/tr9-52.html>
 - Carr, S. F., and other CLDR committee members. *Unicode Technical Standard
   #35: Unicode Locale Data Markup Language (LDML) Part 3: Numbers* (Version
   49). Unicode Consortium.
