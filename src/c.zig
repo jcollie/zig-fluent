@@ -674,6 +674,11 @@ pub export fn fluent_args_set_uint64(handle: *CArgs, name: [*:0]const u8, value:
     return ArgList.of(handle).set(span(name), .int(value));
 }
 
+pub export fn fluent_args_set_decimal(handle: *CArgs, name: [*:0]const u8, value: [*:0]const u8) bool {
+    const number = fluent.Decimal.parse(span(value)) catch return false;
+    return ArgList.of(handle).set(span(name), .decimal(number));
+}
+
 pub export fn fluent_args_set_number_with(
     handle: *CArgs,
     name: [*:0]const u8,
@@ -699,6 +704,16 @@ pub export fn fluent_args_set_uint64_with(
     options: ?*const NumberOptions,
 ) bool {
     return setNumberWith(handle, name, .{ .int = value }, options);
+}
+
+pub export fn fluent_args_set_decimal_with(
+    handle: *CArgs,
+    name: [*:0]const u8,
+    value: [*:0]const u8,
+    options: ?*const NumberOptions,
+) bool {
+    const number = fluent.Decimal.parse(span(value)) catch return false;
+    return setNumberWith(handle, name, .{ .decimal = number }, options);
 }
 
 fn setNumberWith(

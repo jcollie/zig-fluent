@@ -357,27 +357,38 @@ fn transform(scope: *Scope, text: []const u8) Error![]const u8 {
     return out.written();
 }
 
-/// The number a literal stands for: a float if it was written with a decimal
-/// point, and otherwise an integer.
+/// The number a literal stands for, exactly: an integer, or a decimal if it was
+/// written with a decimal point.
 fn literalNumber(literal: ast.NumberLiteral) value_mod.Number {
-    const written_whole = std.mem.findScalar(u8, literal.value, '.') == null;
-    const whole = if (written_whole) literal.toInt() else null;
-    // Two more are floats: `-0`, whose sign an integer would lose, and one
-    // with more digits than an integer has room for.
-    const exact = if (whole) |n| n != 0 or literal.value[0] != '-' else false;
     return .{
-        .value = if (exact) .{ .int = whole.? } else .{ .float = literal.toFloat() },
+        .value = literalValue(literal),
         // A literal's own precision is meaningful: `{ NUMBER(1.0) }` must
         // print `1.0`, so the digits written become the floor.
         .options = .{ .minimum_fraction_digits = literal.precision() },
     };
 }
 
+fn literalValue(literal: ast.NumberLiteral) value_mod.Numeric {
+    // Two kinds are left to a float: one with more digits than there is room
+    // for, and a negative zero, whose sign only a float has.
+    const decimal = literal.toDecimal() orelse return .{ .float = literal.toFloat() };
+    if (decimal.coefficient == 0 and literal.value[0] == '-') return .{ .float = -0.0 };
+
+    if (std.mem.findScalar(u8, literal.value, '.') == null) {
+        if (literal.toInt()) |n| return .{ .int = n };
+    }
+    return .{ .decimal = decimal };
+}
+
 test literalNumber {
-    try std.testing.expectEqual(value_mod.Numeric{ .int = 9007199254740993 }, literalNumber(.{ .value = "9007199254740993" }).value);
-    try std.testing.expectEqual(value_mod.Numeric{ .float = 1 }, literalNumber(.{ .value = "1.0" }).value);
+    const Numeric = value_mod.Numeric;
+    try std.testing.expectEqual(Numeric{ .int = 9007199254740993 }, literalNumber(.{ .value = "9007199254740993" }).value);
+    try std.testing.expectEqual(Numeric{ .decimal = .{ .coefficient = 1 } }, literalNumber(.{ .value = "1.0" }).value);
+    try std.testing.expectEqual(Numeric{ .decimal = .{ .coefficient = 1, .exponent = -1 } }, literalNumber(.{ .value = "0.1" }).value);
     try std.testing.expect(std.math.signbit(literalNumber(.{ .value = "-0" }).value.float));
-    try std.testing.expectEqual(value_mod.Numeric{ .float = 1e40 }, literalNumber(.{ .value = "10000000000000000000000000000000000000000" }).value);
+    try std.testing.expect(std.math.signbit(literalNumber(.{ .value = "-0.0" }).value.float));
+    try std.testing.expectEqual(Numeric{ .decimal = .{ .coefficient = 1, .exponent = 40 } }, literalNumber(.{ .value = "10000000000000000000000000000000000000000" }).value);
+    try std.testing.expectEqual(Numeric{ .float = 1e40 }, literalNumber(.{ .value = "10000000000000000000000000000000000000001" }).value);
 }
 
 /// Resolve whatever was inside a placeable.
@@ -541,11 +552,12 @@ fn matches(scope: *Scope, selector: Value, key: ast.VariantKey) bool {
     switch (key) {
         .number => |literal| return switch (selector) {
             .number => |number| switch (number.value) {
-                // An integer matches only the key that is exactly it. A float
+                // An exact number matches only the key that is exactly it. A float
                 // matches the key that reads as the same float, since rounding
                 // is what made it one: 1e23 is not quite 10^23, and a key
                 // spelling that out has to match it all the same.
                 .int => |n| literal.toInt() == n,
+                .decimal => |n| if (literal.toDecimal()) |key_value| key_value.eql(n) else false,
                 .float => |n| n == literal.toFloat(),
             },
             else => false,

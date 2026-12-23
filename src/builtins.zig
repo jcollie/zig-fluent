@@ -180,6 +180,7 @@ pub fn datetime(call: Call) Value {
         .number => |n| .{ .datetime = .{
             .epoch_ms = switch (n.value) {
                 .int => |seconds| std.math.lossyCast(i64, seconds *| std.time.ms_per_s),
+                .decimal => |seconds| seconds.scaledToInt(3),
                 .float => |seconds| epochMilliFromSeconds(seconds),
             },
             .options = options,

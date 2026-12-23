@@ -572,6 +572,18 @@ bool fluent_args_set_uint64(fluent_args *args, const char *name,
 bool fluent_args_set_uint64_with(fluent_args *args, const char *name,
 				 uint64_t value,
 				 const fluent_number_options *options);
+/*
+ * A number with a decimal point, kept exactly, which a `double` cannot do for
+ * so much as 0.1. It is given as text, in ASCII digits with an optional
+ * exponent: "-12.50" or "6.02214076e23". False, with nothing set, if the text
+ * is not a number, has more than about 38 significant digits, or is outside
+ * the range of about 1e-128 to 1e165. It is never rounded to fit.
+ */
+bool fluent_args_set_decimal(fluent_args *args, const char *name,
+			     const char *value);
+bool fluent_args_set_decimal_with(fluent_args *args, const char *name,
+				  const char *value,
+				  const fluent_number_options *options);
 /* A moment, as milliseconds since 1970-01-01T00:00:00Z. Negative is fine. */
 bool fluent_args_set_datetime(fluent_args *args, const char *name,
 			      int64_t epoch_ms);

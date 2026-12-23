@@ -67,12 +67,14 @@ pub const Function = bundle_mod.Function;
 pub const Call = bundle_mod.Call;
 
 const value_mod = @import("value.zig");
+const decimal_mod = @import("decimal.zig");
 
 /// What a placeable resolves to, and what an application passes in: text, a
 /// number, a moment, or a fallback for something that could not be resolved.
 pub const Value = value_mod.Value;
 pub const Number = value_mod.Number;
 pub const Numeric = value_mod.Numeric;
+pub const Decimal = decimal_mod.Decimal;
 pub const DateTime = value_mod.DateTime;
 
 /// One named value passed to a message.
@@ -151,6 +153,7 @@ test {
     const std = @import("std");
     std.testing.refAllDecls(bundle_mod);
     std.testing.refAllDecls(value_mod);
+    std.testing.refAllDecls(decimal_mod);
     std.testing.refAllDecls(syntax);
     std.testing.refAllDecls(plural);
     std.testing.refAllDecls(number_format);

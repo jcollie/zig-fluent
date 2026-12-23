@@ -151,9 +151,9 @@ pub const Operands = struct {
     /// Visible fraction digits, without trailing zeros.
     w: u32 = 0,
     /// Those digits as an integer, with trailing zeros.
-    f: u64 = 0,
+    f: u128 = 0,
     /// Those digits as an integer, without trailing zeros.
-    t: u64 = 0,
+    t: u128 = 0,
     /// Compact decimal exponent, from a `c` or `e` suffix as in `1.2c6`;
     /// zero for a plain decimal.
     e: u32 = 0,
@@ -253,6 +253,11 @@ pub const Operands = struct {
         try std.testing.expectEqual(@as(u64, 230), trailing.f);
         try std.testing.expectEqual(@as(u64, 23), trailing.t);
 
+        // A fraction longer than a `u64` holds keeps its last digits, which
+        // are the ones a rule asks about.
+        const long = Operands.fromDecimal("0.1234567890123456789012");
+        try std.testing.expectEqual(@as(u128, 1234567890123456789012), long.f);
+
         // CLDR's compact notation: 1c6 is a million, with no fraction digits.
         const compact = Operands.fromDecimal("1c6");
         try std.testing.expectEqual(@as(u64, 1000000), compact.i);
@@ -267,12 +272,12 @@ pub const Operands = struct {
 
     /// Read a run of digits as an integer, skipping anything that is not one
     /// and saturating rather than overflowing.
-    fn parseDigits(text: []const u8) u64 {
-        var total: u64 = 0;
+    fn parseDigits(text: []const u8) u128 {
+        var total: u128 = 0;
         for (text) |c| {
             if (!std.ascii.isDigit(c)) continue;
-            total = std.math.mul(u64, total, 10) catch return std.math.maxInt(u64);
-            total = std.math.add(u64, total, c - '0') catch return std.math.maxInt(u64);
+            total = std.math.mul(u128, total, 10) catch return std.math.maxInt(u128);
+            total = std.math.add(u128, total, c - '0') catch return std.math.maxInt(u128);
         }
         return total;
     }

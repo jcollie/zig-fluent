@@ -137,10 +137,13 @@ With a count of 5, the Polish becomes *5 nowych zdjęć*. With 22 it goes back t
 *22 nowe zdjęcia*. With 1.5 it is *1,5 nowego zdjęcia*, with the decimal comma
 Polish uses. The calling code doesn't change for any of them.
 
-A number goes in as `.float(3.5)` or `.int(count)`, and a moment as
-`.time(epoch_ms)`. A translation treats both kinds of number alike, but an
-integer is kept exactly, up to 128 bits, where a float starts to lose digits
-past 2^53.
+A number goes in as `.int(count)`, `.float(3.5)` or
+`.decimal(try .parse("3.50"))`, and a moment as `.time(epoch_ms)`. A translation
+treats all three kinds of number alike; what differs is precision. An integer is
+kept exactly, up to 128 bits, and so is a decimal of up to 38 digits, which
+suits a price or a measurement. A float is good for about 17 digits. However
+many digits a number has, at most three are shown after the decimal point unless
+its options or the translation ask for more, with `maximumFractionDigits`.
 
 The output above has been cleaned up slightly. By default each value passed in
 is wrapped in Unicode isolation marks (U+2068 and U+2069), so a right-to-left
@@ -1060,7 +1063,7 @@ $ zig build fuzz-run -- --input fuzz-findings/x.bin --target parse
 $ zig build fuzz-run -- --input .zig-cache/f/crash --target roundtrip
 ```
 
-There are twelve targets:
+There are thirteen targets:
 
 | | |
 |---|---|
@@ -1069,7 +1072,8 @@ There are twelve targets:
 | `resolve` | a bundle formatting messages, over eight locales, with isolation and a transform switched on and off, errors collected, and the isolation marks checked for balance |
 | `numbers`, `dates` | `NUMBER()` and `DATETIME()`, options and all |
 | `integers` | integers printed, selected on, pluralized and read as moments, against answers worked out separately |
-| `operands` | the plural operands derived from arbitrary text |
+| `decimals` | decimals rounded, printed and selected on, against answers worked out separately |
+| `operands` | the plural operands derived from arbitrary text, and decimals read from it |
 | `patterns` | CLDR patterns supplied by a consumer rather than by CLDR |
 | `locales` | the POSIX variables, given values that disagree with each other |
 | `json` | the interchange AST, plain and annotated |

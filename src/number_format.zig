@@ -37,6 +37,8 @@
 
 const std = @import("std");
 
+const Decimal = @import("decimal.zig").Decimal;
+
 const testing = std.testing;
 
 /// The characters a locale writes numbers with.
@@ -195,8 +197,12 @@ pub const Formatter = struct {
     /// A fuzz target found this the hard way, against a 64-entry array.
     const max_digits = 512;
 
-    /// Write `value` as this locale writes numbers. `formatInt` is the same
-    /// for an integer, without rounding it to a float first.
+    /// How many digits the largest coefficient of a `Decimal` has.
+    const max_coefficient_digits = 39;
+
+    /// Write `value` as this locale writes numbers. `formatInt` and
+    /// `formatDecimal` are the same for an exact number, without rounding it to
+    /// a float first.
     pub fn format(self: Formatter, value: f64, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (std.math.isNan(value)) {
             try w.writeAll(self.symbols.nan);
@@ -244,24 +250,7 @@ pub const Formatter = struct {
     /// Write an integer as this locale writes numbers, exactly: every digit
     /// of it is shown unless the options ask for fewer significant figures.
     pub fn formatInt(self: Formatter, value: i128, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        const negative = value < 0;
-
-        // The digits of the largest magnitude there is, and the two zeros
-        // that make a percentage of it.
-        var text_buffer: [41]u8 = undefined;
-        var text: []const u8 = std.fmt.bufPrint(&text_buffer, "{d}", .{@abs(value)}) catch unreachable;
-        // On the digits rather than the value, which has no room to spare.
-        if (self.options.style == .percent and value != 0) {
-            @memcpy(text_buffer[text.len..][0..2], "00");
-            text = text_buffer[0 .. text.len + 2];
-        }
-
-        var integer_buffer: [max_digits]u8 = undefined;
-        var fraction_buffer: [max_digits]u8 = undefined;
-
-        try self.writeOpening(w, negative);
-        try self.writeParts(w, self.roundInt(text, &integer_buffer, &fraction_buffer));
-        try self.writeAffix(w, self.suffix(negative));
+        try self.formatDecimal(.{ .coefficient = value }, w);
     }
 
     test formatInt {
@@ -279,6 +268,40 @@ pub const Formatter = struct {
         w = std.Io.Writer.fixed(&buffer);
         try (Formatter{ .options = .{ .maximum_significant_digits = 2 } }).formatInt(1250, &w);
         try testing.expectEqualStrings("1,300", w.buffered());
+    }
+
+    /// Write a decimal as this locale writes numbers. It is rounded as the
+    /// options and the locale say, from the digits it has and not from the
+    /// nearest float, and a half is rounded away from zero.
+    pub fn formatDecimal(self: Formatter, value: Decimal, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const negative = value.coefficient < 0;
+
+        var text_buffer: [max_coefficient_digits]u8 = undefined;
+        const text = std.fmt.bufPrint(&text_buffer, "{d}", .{@abs(value.coefficient)}) catch unreachable;
+        var exponent: i32 = value.exponent;
+        if (self.options.style == .percent) exponent += 2;
+
+        var integer_buffer: [max_digits]u8 = undefined;
+        var fraction_buffer: [max_digits]u8 = undefined;
+
+        try self.writeOpening(w, negative);
+        try self.writeParts(w, self.roundDecimal(text, exponent, &integer_buffer, &fraction_buffer));
+        try self.writeAffix(w, self.suffix(negative));
+    }
+
+    test formatDecimal {
+        var buffer: [64]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+
+        // More digits than a float has.
+        const long: Decimal = try .parse("0.12345678901234567891");
+        try (Formatter{ .options = .{ .maximum_fraction_digits = 20 } }).formatDecimal(long, &w);
+        try testing.expectEqualStrings("0.12345678901234567891", w.buffered());
+
+        // At most three decimal places unless asked, as for any number.
+        w = std.Io.Writer.fixed(&buffer);
+        try (Formatter{}).formatDecimal(long, &w);
+        try testing.expectEqualStrings("0.123", w.buffered());
     }
 
     /// Write everything that goes before the digits, the sign included.
@@ -371,45 +394,77 @@ pub const Formatter = struct {
         return self.roundFractional(magnitude, integer_buffer, fraction_buffer);
     }
 
-    /// `round` for an integer, given as its digits. It has no fraction to
-    /// round, so only a limit on significant figures can change them.
-    fn roundInt(self: Formatter, text: []const u8, integer_buffer: []u8, fraction_buffer: []u8) Parts {
+    /// `round` for an exact number, given as the digits of a whole one and the
+    /// power of ten that goes with it.
+    fn roundDecimal(self: Formatter, text: []const u8, exponent: i32, integer_buffer: []u8, fraction_buffer: []u8) Parts {
         const least = self.options.minimum_significant_digits;
         const most = self.options.maximum_significant_digits;
-        if (least == null and most == null) {
-            const minimum, _ = self.fractionDigits();
-            @memset(fraction_buffer[0..minimum], '0');
-            return .{
-                .integer = self.padInteger(text, integer_buffer),
-                .fraction = fraction_buffer[0..minimum],
-            };
-        }
-
+        const significant = least != null or most != null;
         // The same bounds as `roundSignificant`, and for the same reasons.
-        const minimum: usize = @min(max_precision, @max(1, least orelse 1));
-        const maximum: usize = @min(max_precision, @max(minimum, most orelse 21));
+        const minimum: usize, const maximum: usize = if (significant) bounds: {
+            const floor: usize = @min(max_precision, @max(1, least orelse 1));
+            break :bounds .{ floor, @min(max_precision, @max(floor, most orelse 21)) };
+        } else self.fractionDigits();
 
         // A digit more than `text`, for a carry out of the top: 99 to one
         // figure is 100.
-        var digits: [max_digits]u8 = undefined;
-        digits[0] = '0';
-        @memcpy(digits[1..][0..text.len], text);
-        const all = digits[0 .. text.len + 1];
-        if (text.len > maximum) {
-            const round_up = text[maximum] >= '5';
-            @memset(all[maximum + 1 ..], '0');
-            if (round_up) {
-                var i = maximum;
-                while (all[i] == '9') : (i -= 1) all[i] = '0';
-                all[i] += 1;
+        var buffer: [max_coefficient_digits + 1]u8 = undefined;
+        buffer[0] = '0';
+        @memcpy(buffer[1..][0..text.len], text);
+        var start: usize = 1;
+        var end: usize = 1 + text.len;
+
+        // How many of the digits go before the decimal point. It is negative
+        // when there are zeros between the point and the first of them.
+        var point: i32 = @as(i32, @intCast(text.len)) + exponent;
+
+        const wanted: i32 = @intCast(maximum);
+        const keep = if (significant) wanted else point + wanted;
+        if (keep < text.len) {
+            const kept: usize = @intCast(@max(keep, 0));
+            end = 1 + kept;
+            if (keep >= 0 and text[kept] >= '5') {
+                // The nines a carry goes through become zeros at the end,
+                // which are dropped below in any case.
+                while (buffer[end - 1] == '9') end -= 1;
+                buffer[end - 1] += 1;
+                if (end == 1) {
+                    start = 0;
+                    point += 1;
+                }
             }
         }
+        while (end > start and buffer[end - 1] == '0') end -= 1;
+        const digits = buffer[start..end];
+        // Zero has one digit, and it goes before the point.
+        if (digits.len == 0) point = 1;
 
-        const fraction_length = minimum -| text.len;
-        @memset(fraction_buffer[0..fraction_length], '0');
+        const before: usize = @intCast(@max(point, 0));
+        const split = @min(before, digits.len);
+
+        var whole_buffer: [max_digits]u8 = undefined;
+        @memcpy(whole_buffer[0..split], digits[0..split]);
+        @memset(whole_buffer[split..before], '0');
+        const whole: []const u8 = if (before == 0) "0" else whole_buffer[0..before];
+
+        const leading: usize = @intCast(@max(-point, 0));
+        @memset(fraction_buffer[0..leading], '0');
+        const rest = digits[split..];
+        @memcpy(fraction_buffer[leading..][0..rest.len], rest);
+        var length = leading + rest.len;
+
+        const padded: usize = if (significant)
+            @intCast(@max(@as(i32, @intCast(minimum)) - point, 0))
+        else
+            minimum;
+        if (padded > length) {
+            @memset(fraction_buffer[length..padded], '0');
+            length = padded;
+        }
+
         return .{
-            .integer = self.padInteger(if (all[0] == '0') all[1..] else all, integer_buffer),
-            .fraction = fraction_buffer[0..fraction_length],
+            .integer = self.padInteger(whole, integer_buffer),
+            .fraction = fraction_buffer[0..length],
         };
     }
 
@@ -680,6 +735,42 @@ test "an integer keeps every digit" {
         std.math.minInt(i128),
         "-17014118346046923173168730371588410572800%",
     );
+}
+
+test "a decimal is rounded and written as Intl does" {
+    // Every expectation is what `Intl.NumberFormat("en")` makes of the text.
+    const cases = [_]struct { []const u8, Options, []const u8 }{
+        .{ "0.12345678901234567890", .{}, "0.123" },
+        .{ "0.12345678901234567890", .{ .maximum_fraction_digits = 20 }, "0.1234567890123456789" },
+        .{ "1.50", .{}, "1.5" },
+        .{ "-0.0004", .{}, "-0" },
+        .{ "1.005", .{ .maximum_fraction_digits = 2 }, "1.01" },
+        .{ "0.0999", .{ .maximum_significant_digits = 2 }, "0.1" },
+        .{ "0.0999", .{ .minimum_significant_digits = 2, .maximum_significant_digits = 2 }, "0.10" },
+        .{ "99.96", .{ .maximum_significant_digits = 3 }, "100" },
+        .{ "6.02214076e23", .{}, "602,214,076,000,000,000,000,000" },
+        .{ "1234567890123456789012345.678", .{ .minimum_significant_digits = 2 }, "1,234,567,890,123,456,789,010,000" },
+        .{ "1e-30", .{ .maximum_significant_digits = 3 }, "0.000000000000000000000000000001" },
+    };
+    for (cases) |case| {
+        const text, const options, const expected = case;
+        var buffer: [256]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        try (Formatter{ .options = options }).formatDecimal(try .parse(text), &w);
+        try testing.expectEqualStrings(expected, w.buffered());
+    }
+
+    const percent: Pattern = .{ .positive_suffix = "%" };
+    for ([_]struct { []const u8, ?u8, []const u8 }{
+        .{ "0.12345678901234567", 20, "12.345678901234567%" },
+        .{ "0.995", null, "100%" },
+    }) |case| {
+        const text, const most, const expected = case;
+        var buffer: [256]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        try (Formatter{ .pattern = percent, .options = .{ .style = .percent, .maximum_fraction_digits = most } }).formatDecimal(try .parse(text), &w);
+        try testing.expectEqualStrings(expected, w.buffered());
+    }
 }
 
 /// `expectFormat` for an integer.

@@ -23,6 +23,7 @@
 const std = @import("std");
 
 const datetime_format = @import("datetime_format.zig");
+const Decimal = @import("decimal.zig").Decimal;
 const number_format = @import("number_format.zig");
 const plural = @import("plural.zig");
 
@@ -39,7 +40,7 @@ pub const Value = union(enum) {
     none: []const u8,
 
     /// A number from a float, with no formatting options of its own. `int`
-    /// takes an integer instead, and keeps it exact.
+    /// and `decimal` take a number that has to be kept exact.
     pub fn float(value: f64) Value {
         return .{ .number = .{ .value = .{ .float = value } } };
     }
@@ -78,6 +79,16 @@ pub const Value = union(enum) {
         try testing.expectEqual(@as(i128, 18446744073709551615), Value.int(@as(u64, std.math.maxInt(u64))).number.value.int);
     }
 
+    /// A number with a decimal point, kept exactly: `.decimal(try .parse("0.1"))`.
+    pub fn decimal(value: Decimal) Value {
+        return .{ .number = .{ .value = .{ .decimal = value } } };
+    }
+
+    test decimal {
+        const tenth: Value = .decimal(try .parse("0.1"));
+        try testing.expect(tenth.number.value.decimal.eql(.{ .coefficient = 1, .exponent = -1 }));
+    }
+
     /// A moment, as milliseconds since the Unix epoch.
     pub fn time(epoch_ms: i64) Value {
         return .{ .datetime = .{ .epoch_ms = epoch_ms } };
@@ -90,22 +101,25 @@ pub const Value = union(enum) {
     }
 };
 
-/// The number inside a `Number`: an integer or a float, whichever it was given
-/// as.
+/// The number inside a `Number`: an integer, a decimal or a float, whichever
+/// it was given as.
 ///
-/// A translation cannot tell the two apart. Fluent's syntax has one kind of
+/// A translation cannot tell them apart. Fluent's syntax has one kind of
 /// number, and `3` is written, selected on and pluralized the same way from
-/// either. What differs is precision: a float holds every integer only up to
-/// 2^53, and an identifier, a nanosecond timestamp or a large measurement past
-/// that would be shown with digits it never had.
+/// any of them. What differs is precision. A float holds every integer only up
+/// to 2^53, and about 17 significant digits of anything else, so an
+/// identifier, a nanosecond timestamp or a precise measurement would be shown
+/// with digits it never had. An integer and a `Decimal` are exact.
 pub const Numeric = union(enum) {
     int: i128,
+    decimal: Decimal,
     float: f64,
 
     /// The nearest float, for arithmetic that can afford the rounding.
     pub fn toFloat(self: Numeric) f64 {
         return switch (self) {
             .int => |n| @floatFromInt(n),
+            .decimal => |n| n.toFloat(),
             .float => |n| n,
         };
     }
@@ -120,6 +134,7 @@ pub const Numeric = union(enum) {
     pub fn write(self: Numeric, formatter: number_format.Formatter, w: *std.Io.Writer) std.Io.Writer.Error!void {
         return switch (self) {
             .int => |n| formatter.formatInt(n, w),
+            .decimal => |n| formatter.formatDecimal(n, w),
             .float => |n| formatter.format(n, w),
         };
     }

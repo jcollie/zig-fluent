@@ -534,6 +534,8 @@ const NumberCase = extern struct {
     set: u8,
     style: u8,
     counts: [5]u8,
+    /// The power of ten that makes a decimal of the integer.
+    exponent: i8,
 
     /// Read one, with zeros for whatever the input is too short to say.
     fn read(smith: *Smith) NumberCase {
@@ -553,6 +555,15 @@ const NumberCase = extern struct {
             2 => (std.math.powi(i128, 10, self.shift % 39) catch unreachable) + near,
             3 => 5 * (std.math.powi(i128, 10, self.shift % 38) catch unreachable) + near,
             else => unreachable,
+        };
+    }
+
+    /// The integer with its point moved, as far as a decimal allows for half
+    /// of all cases and to within its own digits for the rest.
+    fn decimal(self: NumberCase) fluent.Decimal {
+        return .{
+            .coefficient = self.int(),
+            .exponent = if (self.set & (1 << 7) != 0) self.exponent else @rem(self.exponent, 39),
         };
     }
 
@@ -591,7 +602,13 @@ const NumberCase = extern struct {
     }
 
     fn of(value: i128) NumberCase {
-        return .{ .bits = @bitCast(value), .shape = 0, .shift = 0, .set = 0, .style = 0, .counts = @splat(0) };
+        return .{ .bits = @bitCast(value), .shape = 0, .shift = 0, .set = 0, .style = 0, .counts = @splat(0), .exponent = 0 };
+    }
+
+    fn scaled(self: NumberCase, exponent: i8) NumberCase {
+        var case = self;
+        case.exponent = exponent;
+        return case;
     }
 
     fn with(value: i128, set: u8, style: u8, counts: [5]u8) NumberCase {
@@ -625,6 +642,13 @@ const number_cases = [_]NumberCase{
     // Padding on both sides, and a floor above its ceiling.
     .with(-42, 0b0110011, 2, .{ 5, 1, 0, 0, 12 }),
     .with(7, 0b1111111, 1, .{ 255, 0, 255, 0, 255 }),
+    // Decimals: the furthest either way, halves, and a carry past the point.
+    .scaled(.with(std.math.minInt(i128), 0b1000_0010, 1, .{ 0, 40, 0, 0, 0 }), -128),
+    .scaled(.with(std.math.maxInt(i128), 0b1000_1000, 1, .{ 0, 0, 0, 40, 0 }), 127),
+    .scaled(.with(1005, 0b0000010, 0, .{ 0, 2, 0, 0, 0 }), -3),
+    .scaled(.with(9996, 0b0001100, 0, .{ 0, 0, 3, 3, 0 }), -5),
+    .scaled(.with(5, 0b0000010, 0, .{ 0, 0, 0, 0, 0 }), -1),
+    .scaled(.with(1500, 0b0000001, 2, .{ 1, 0, 0, 0, 0 }), -3),
     // Zero as a float was written to more figures than anything else is.
     .with(0, 0b0000100, 0, .{ 0, 0, 42, 0, 0 }),
 };
@@ -640,6 +664,7 @@ fn fuzzNumber(_: void, smith: *Smith) !void {
     const case: NumberCase = .read(smith);
     try numberProperty(.{ .float = case.float() }, case.options());
     try numberProperty(.{ .int = case.int() }, case.options());
+    try numberProperty(.{ .decimal = case.decimal() }, case.options());
 }
 
 test "the number formatter holds up against any options" {
@@ -833,6 +858,157 @@ test "an integer is exact by every route" {
     }
 }
 
+// -- decimals ----------------------------------------------------------------
+
+/// How many places after the point the expected answers are worked out to:
+/// past the smallest exponent, and the most figures shown of such a number.
+const places = 170;
+
+/// Room for the percentage of the largest decimal, to that many places.
+const Wide = u1216;
+
+/// A decimal comes out exactly as arithmetic says it should, and is the same
+/// number by every route.
+fn decimalProperty(value: fluent.Decimal, options: fluent.number_format.Options) !void {
+    var expected_buffer: [1024]u8 = undefined;
+    var expected = std.Io.Writer.fixed(&expected_buffer);
+    try writeExpectedDecimal(value, options, &expected);
+
+    var buffer: [1024]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try (fluent.number_format.Formatter{ .options = options }).formatDecimal(value, &w);
+    try testing.expectEqualStrings(expected.buffered(), w.buffered());
+
+    // Written with an exponent and read back, it is the same number.
+    var text_buffer: [64]u8 = undefined;
+    const text = try std.fmt.bufPrint(&text_buffer, "{d}e{d}", .{ value.coefficient, value.exponent });
+    try testing.expect(value.eql(try .parse(text)));
+
+    if (value.exponent <= 0 and value.exponent >= -40) try decimalTranslationProperty(value);
+}
+
+/// What `formatDecimal` should write for `value`, in the root locale: worked
+/// out in one integer, counting in units of 10^-`places`.
+fn writeExpectedDecimal(value: fluent.Decimal, options: fluent.number_format.Options, w: *std.Io.Writer) !void {
+    var power: u32 = @intCast(@as(i32, value.exponent) + places);
+    if (options.style == .percent) power += 2;
+    var magnitude = @as(Wide, @abs(value.coefficient)) * try std.math.powi(Wide, 10, power);
+
+    var least: usize = undefined;
+    if (options.minimum_significant_digits != null or options.maximum_significant_digits != null) {
+        const floor: usize = @min(40, @max(1, options.minimum_significant_digits orelse 1));
+        const most: usize = @min(40, @max(floor, options.maximum_significant_digits orelse 21));
+        const length = countDigits(magnitude);
+        if (length > most) magnitude = roundTo(magnitude, length - most);
+        // Zero is one digit, before the point.
+        const first = if (magnitude == 0) places + 1 else countDigits(magnitude);
+        least = (floor + places) -| first;
+    } else {
+        const usual: struct { u8, u8 } = switch (options.style) {
+            .decimal => .{ 0, 3 },
+            .percent => .{ 0, 0 },
+            .currency => .{ options.currency_digits, options.currency_digits },
+        };
+        const floor = options.minimum_fraction_digits orelse usual[0];
+        least = @min(40, floor);
+        const most: usize = @min(40, @max(floor, options.maximum_fraction_digits orelse usual[1]));
+        magnitude = roundTo(magnitude, places - most);
+    }
+
+    var digits_buffer: [1024]u8 = undefined;
+    const shown = try std.fmt.bufPrint(&digits_buffer, "{[value]d:0>[width]}", .{
+        .value = magnitude,
+        .width = places + @max(1, @as(usize, options.minimum_integer_digits orelse 1)),
+    });
+    const digits = shown[0 .. shown.len - places];
+    var fraction = shown[digits.len..];
+    while (fraction.len > least and fraction[fraction.len - 1] == '0') fraction.len -= 1;
+
+    if (value.coefficient < 0) try w.writeByte('-');
+    for (digits, 0..) |digit, i| {
+        if (options.use_grouping and i != 0 and (digits.len - i) % 3 == 0) try w.writeByte(',');
+        try w.writeByte(digit);
+    }
+    if (fraction.len != 0) try w.print(".{s}", .{fraction});
+}
+
+fn countDigits(value: Wide) usize {
+    var buffer: [512]u8 = undefined;
+    return (std.fmt.bufPrint(&buffer, "{d}", .{value}) catch unreachable).len;
+}
+
+/// Round away the last `count` digits, halves going up.
+fn roundTo(value: Wide, count: usize) Wide {
+    const unit = std.math.powi(Wide, 10, @intCast(count)) catch unreachable;
+    return (value + unit / 2) / unit * unit;
+}
+
+/// Written into a translation, a decimal is printed as it was written and is
+/// the only decimal its own variant key matches.
+fn decimalTranslationProperty(value: fluent.Decimal) !void {
+    const count: usize = @abs(value.exponent);
+    var digits_buffer: [96]u8 = undefined;
+    const digits = try std.fmt.bufPrint(&digits_buffer, "{[value]d:0>[width]}", .{
+        .value = @abs(value.coefficient),
+        .width = count + 1,
+    });
+    var literal_buffer: [96]u8 = undefined;
+    const literal = try std.fmt.bufPrint(&literal_buffer, "{s}{s}{s}{s}", .{
+        if (value.coefficient < 0) "-" else "",
+        digits[0 .. digits.len - count],
+        if (count == 0) "" else ".",
+        digits[digits.len - count ..],
+    });
+
+    var bundle: fluent.Bundle = try .init(backing, .root);
+    defer bundle.deinit();
+    bundle.use_isolating = false;
+
+    var source_buffer: [512]u8 = undefined;
+    try bundle.addResource(try std.fmt.bufPrint(&source_buffer,
+        \\literal = {{ NUMBER({[n]s}, useGrouping: "false") }}
+        \\key = {{ $n ->
+        \\    [{[n]s}] hit
+        \\   *[other] miss
+        \\ }}
+        \\itself = {{ {[n]s} ->
+        \\    [{[n]s}] hit
+        \\   *[other] miss
+        \\ }}
+        \\
+    , .{ .n = literal }), .{}, null);
+
+    var printed_buffer: [96]u8 = undefined;
+    const printed = try std.fmt.bufPrint(&printed_buffer, "{d}", .{value});
+    try testing.expectEqualStrings(literal, printed);
+
+    try expectText(&bundle, "literal", .decimal(value), literal);
+    try expectText(&bundle, "key", .decimal(value), "hit");
+    try expectText(&bundle, "key", .float(value.toFloat()), "hit");
+    try expectText(&bundle, "itself", .decimal(value), "hit");
+    for ([_]i2{ -1, 1 }) |step| {
+        const next = std.math.add(i128, value.coefficient, step) catch continue;
+        try expectText(&bundle, "key", .decimal(.{ .coefficient = next, .exponent = value.exponent }), "miss");
+    }
+}
+
+/// Drive `decimalProperty` from a fuzzer's byte stream.
+fn fuzzDecimal(_: void, smith: *Smith) !void {
+    const case: NumberCase = .read(smith);
+    try decimalProperty(case.decimal(), case.options());
+}
+
+test "a decimal is exact by every route" {
+    for (number_cases) |case| try decimalProperty(case.decimal(), case.options());
+}
+
+/// Any text at all is either refused or read as the number it is.
+fn decimalTextProperty(text: []const u8) !void {
+    const value = fluent.Decimal.parse(text) catch return;
+    // Whatever this accepts, the float parser does too, and they agree.
+    try testing.expectEqual(@abs(try std.fmt.parseFloat(f64, text)), @abs(value.toFloat()));
+}
+
 test "a number case is laid out as its seed says" {
     var input: [4 + @sizeOf(NumberCase)]u8 = undefined;
     std.mem.writeInt(u32, input[0..4], @sizeOf(NumberCase), .little);
@@ -850,9 +1026,9 @@ test "a number case is laid out as its seed says" {
 // -- plural operands ---------------------------------------------------------
 
 const decimal_seeds = [_][]const u8{
-    "0",        "1",        "1.0", "-1.230", "1c6", "1.0001c3", "999999999999999999999999",
-    "",         ".",        "-",   "1.",     ".5",  "1e",       "1c",
-    "+1,234.5", "0.000000",
+    "0",        "1",        "1.0",           "-1.230",    "1c6",     "1.0001c3", "999999999999999999999999",
+    "",         ".",        "-",             "1.",        ".5",      "1e",       "1c",
+    "+1,234.5", "0.000000", "6.02214076e23", "-1.5E-128", "12e+127", "0e999",
 };
 
 /// Deriving the operands from arbitrary text terminates and stays consistent:
@@ -877,10 +1053,14 @@ fn fuzzOperands(_: void, smith: *Smith) !void {
     var buffer: [64]u8 = undefined;
     const len = smith.slice(&buffer);
     try operandsProperty(buffer[0..len]);
+    try decimalTextProperty(buffer[0..len]);
 }
 
 test "plural operands come out of any text" {
-    for (decimal_seeds) |seed| try operandsProperty(seed);
+    for (decimal_seeds) |seed| {
+        try operandsProperty(seed);
+        try decimalTextProperty(seed);
+    }
 }
 
 // -- locale tags -------------------------------------------------------------
@@ -1429,6 +1609,7 @@ pub const all = [_]Target{
     .{ .name = "resolve", .run = Driven(fuzzResolve).run, .corpus = &source_seeds, .content_max = 64 },
     .{ .name = "numbers", .run = Driven(fuzzNumber).run, .corpus = &number_seeds, .content_max = @sizeOf(NumberCase) },
     .{ .name = "integers", .run = Driven(fuzzInteger).run, .corpus = &number_seeds, .content_max = @sizeOf(NumberCase) },
+    .{ .name = "decimals", .run = Driven(fuzzDecimal).run, .corpus = &number_seeds, .content_max = @sizeOf(NumberCase) },
     .{ .name = "operands", .run = Driven(fuzzOperands).run, .corpus = &decimal_seeds, .content_max = 64 },
     .{ .name = "locales", .run = Driven(fuzzLocale).run, .corpus = &tag_seeds, .content_max = 64 },
     .{ .name = "dates", .run = Driven(fuzzDate).run, .corpus = &date_seeds, .content_max = @sizeOf(DateCase) },
@@ -1462,6 +1643,10 @@ test "fuzz: numbers" {
 
 test "fuzz: integers" {
     try fuzzTarget("integers", fuzzInteger);
+}
+
+test "fuzz: decimals" {
+    try fuzzTarget("decimals", fuzzDecimal);
 }
 
 test "fuzz: operands" {

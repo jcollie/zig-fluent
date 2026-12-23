@@ -346,6 +346,21 @@ static void test_categories(void)
 	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
 		   "18446744073709551615", "a uint64_t with options");
 
+	options.maximum_fraction_digits = 20;
+	check(fluent_args_set_decimal_with(args, "n",
+					   "1234.12345678901234567891",
+					   &options),
+	      "a decimal with more digits than a double has");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
+		   "1234.12345678901234567891", "a decimal with options");
+	check(fluent_args_set_decimal(args, "n", "1234.50"), "n = 1234.50");
+	check(!fluent_args_set_decimal(args, "n", "1,234"),
+	      "text that is not a number is refused");
+	check(!fluent_args_set_decimal(args, "n", "1e999"),
+	      "a number out of range is refused");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL), "1,234.5",
+		   "a refused decimal leaves the argument as it was");
+
 	check(fluent_args_set_number(args, "n", 1234.5), "n = 1234.5");
 	check_text(fluent_bundle_format(bundle, "plain", args, NULL), "1,234.5",
 		   "English punctuation");

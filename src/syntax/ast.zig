@@ -22,6 +22,8 @@
 
 const std = @import("std");
 
+const Decimal = @import("../decimal.zig").Decimal;
+
 const errors = @import("errors.zig");
 
 pub const Annotation = errors.Annotation;
@@ -301,6 +303,17 @@ pub const NumberLiteral = struct {
         try std.testing.expectEqual(@as(?i128, -2), (NumberLiteral{ .value = "-2.00" }).toInt());
         try std.testing.expectEqual(@as(?i128, null), (NumberLiteral{ .value = "2.50" }).toInt());
         try std.testing.expectEqual(@as(?i128, null), (NumberLiteral{ .value = "999999999999999999999999999999999999999999" }).toInt());
+    }
+
+    /// The value exactly, or null if it has more digits than a `Decimal`
+    /// holds.
+    pub fn toDecimal(self: NumberLiteral) ?Decimal {
+        return Decimal.parse(self.value) catch null;
+    }
+
+    test toDecimal {
+        try std.testing.expectEqual(Decimal{ .coefficient = -25, .exponent = -1 }, (NumberLiteral{ .value = "-2.500" }).toDecimal().?);
+        try std.testing.expectEqual(@as(?Decimal, null), (NumberLiteral{ .value = "0.1234567890123456789012345678901234567890123" }).toDecimal());
     }
 
     /// How many digits were written after the decimal point, capped at 100:

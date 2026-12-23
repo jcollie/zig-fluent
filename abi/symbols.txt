@@ -4,6 +4,8 @@ fluent_args_len@FLUENT_0.6
 fluent_args_new@FLUENT_0.6
 fluent_args_set_datetime@FLUENT_0.6
 fluent_args_set_datetime_with@FLUENT_0.6
+fluent_args_set_decimal@FLUENT_0.6
+fluent_args_set_decimal_with@FLUENT_0.6
 fluent_args_set_int64@FLUENT_0.6
 fluent_args_set_int64_with@FLUENT_0.6
 fluent_args_set_number@FLUENT_0.6
