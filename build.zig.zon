@@ -12,8 +12,8 @@
         // and `cldr/`, so that nothing here -- and nothing generated from
         // here -- carries 139 MB that a consumer of the library never reads.
         .datetime = .{
-            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#134c937a040da069ea6a0e208e9ab01c9f4a22c0",
-            .hash = "datetime-0.2.0-6-va74pBSQBPk-HH_IscJ24KQD2t0kv8MeZl8SrX-6YN",
+            .url = "git+https://git.jcollie.dev/jeff/zig-datetime.git#28e12cb6118b56e5f6f1514510be9bc08048029a",
+            .hash = "datetime-0.3.0-6-va74pBSQCFyhn-Jt6oPKVjsWWQJHmJABvMfDTkS7kG",
         },
         // The Unicode Bidirectional Algorithm, for the `fluent` tool's
         // `opposite-base-direction`, which needs a paragraph's direction. Not
