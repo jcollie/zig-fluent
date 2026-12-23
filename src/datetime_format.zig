@@ -383,22 +383,7 @@ pub const Formatter = struct {
         }
 
         var buffer: [64]u8 = undefined;
-        var skeleton = self.buildSkeleton(&buffer);
-        // Every field there is, each at its widest, is more letters than
-        // zig-datetime takes, and a request it refuses would come out empty.
-        // These are the widths to give up: a minute and a second beside an
-        // hour are two digits whatever was asked for, and an offset is the
-        // same offset in its short form. What is left is exactly the limit.
-        if (skeleton.len > cldr.max_skeleton) {
-            var shorter = self;
-            if (o.minute != null) shorter.options.minute = .numeric;
-            if (o.second != null) shorter.options.second = .numeric;
-            if (o.time_zone_name) |name| shorter.options.time_zone_name = switch (name) {
-                .short, .long => .short,
-                .short_offset, .long_offset => .short_offset,
-            };
-            skeleton = shorter.buildSkeleton(&buffer);
-        }
+        const skeleton = self.buildSkeleton(&buffer);
 
         // ECMA-402 asks for the hour at the width it was requested -- `hour:
         // "numeric"` is "8:05", not the "08:05" an en-GB pattern would give

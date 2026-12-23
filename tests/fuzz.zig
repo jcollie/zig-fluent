@@ -1282,7 +1282,7 @@ const date_seeds = seeds: {
         .of(-62_135_596_800_000, 0, 0, @splat(3)),
         // A weekday, a day and a month by name.
         .of(-1, 1, 0, .{ 0, 0, 5, 0, 1, 9, 1, 0, 0, 0, 0, 0, 0, 0 }),
-        // Every field at its widest: more letters than a skeleton may have.
+        // Every field at its widest, the longest skeleton there is.
         .of(2046, 3, 0, .{ 0, 0, 1, 1, 3, 5, 3, 3, 3, 3, 7, 1, 3, 7 }),
         // No fraction digits and nothing else, which asks for no field at all.
         .of(0, 3, 0, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 }),

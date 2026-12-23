@@ -697,14 +697,7 @@ test "every field at its widest is not too much to ask for" {
         ", era: \"narrow\", year: \"2-digit\", month: \"narrow\", weekday: \"narrow\", day: \"2-digit\"" ++
             ", dayPeriod: \"narrow\", hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\"" ++
             ", fractionalSecondDigits: 3, timeZoneName: \"longOffset\"",
-        "W, S 09, 26 A, 02:03:07.250\u{202F}in the afternoon GMT+0",
-    );
-    // What was not asked for is not added to make it fit.
-    try expectDate(
-        "en",
-        ", era: \"narrow\", year: \"2-digit\", month: \"narrow\", weekday: \"narrow\", day: \"2-digit\"" ++
-            ", dayPeriod: \"narrow\", hour: \"2-digit\", minute: \"2-digit\", timeZoneName: \"longOffset\"",
-        "W, S 09, 26 A, 02:03\u{202F}in the afternoon GMT+00:00",
+        "W, S 09, 26 A, 02:03:07.250\u{202F}in the afternoon GMT+00:00",
     );
 }
 

@@ -45,11 +45,11 @@ let
       rev = "443ab621f429d94e3f742d08e54f8f94b9d70970";
       hash = "sha256-RlpnOzWyEYgn5eXvYdAd7qRLxKEWPnTvNfCIfWccDso=";
     };
-    "datetime-0.2.0-6-va780-SQD89lAOCqX4Ui66e65P4C4EdwDRMvPHh_xq" = fetchZigGit {
+    "datetime-0.2.0-6-va74pBSQBPk-HH_IscJ24KQD2t0kv8MeZl8SrX-6YN" = fetchZigGit {
       name = "datetime";
       url = "https://git.jcollie.dev/jeff/zig-datetime.git";
-      rev = "7c6f2d07e5425377c6e65a5d08fd4ad49c56b8ec";
-      hash = "sha256-+5Pi8CmvHcM3c6nrkg9mBowS+wygfpSht+2h0JLGuKs=";
+      rev = "134c937a040da069ea6a0e208e9ab01c9f4a22c0";
+      hash = "sha256-++JbIU+DY5YHFsuh1rQd6dKN+p3CpvmhDstvSt/DxEg=";
     };
   };
 
