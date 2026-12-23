@@ -516,27 +516,130 @@ fn numberProperty(value: fluent.Numeric, options: fluent.number_format.Options) 
     _ = fluent.plural.Operands.fromDecimal(w.buffered());
 }
 
+/// A number and the options to write it with, laid out in bytes.
+///
+/// The number targets read one of these out of a slice rather than asking
+/// `Smith` for each part. `Smith.value` answers a word outside the range asked
+/// for with the range's minimum, so random bytes would make every digit count
+/// zero and every style `decimal`, and it can never answer null.
+const NumberCase = extern struct {
+    bits: [16]u8 align(1),
+    /// How the bits become an integer; see `int`.
+    shape: u8,
+    shift: u8,
+    /// Which digit counts are set, a bit each, from the lowest: the two for
+    /// the fraction, the two for significant figures, and the one for the
+    /// integer. Then grouping, and whether the counts are left as they are
+    /// rather than brought down to what a translator might mean.
+    set: u8,
+    style: u8,
+    counts: [5]u8,
+
+    /// Read one, with zeros for whatever the input is too short to say.
+    fn read(smith: *Smith) NumberCase {
+        var bytes: [@sizeOf(NumberCase)]u8 = @splat(0);
+        const len = smith.slice(&bytes);
+        @memset(bytes[len..], 0);
+        return std.mem.bytesToValue(NumberCase, &bytes);
+    }
+
+    /// The integer: any size of one, or one within a few of a power of ten or
+    /// of half a power of ten, which is where digits carry and halves round.
+    fn int(self: NumberCase) i128 {
+        const whole: i128 = @bitCast(self.bits);
+        const near: i128 = @as(i8, @bitCast(self.bits[0]));
+        return switch (self.shape % 4) {
+            0, 1 => whole >> @intCast(self.shift % 128),
+            2 => (std.math.powi(i128, 10, self.shift % 39) catch unreachable) + near,
+            3 => 5 * (std.math.powi(i128, 10, self.shift % 38) catch unreachable) + near,
+            else => unreachable,
+        };
+    }
+
+    /// The low half of the bits as a float: every bit pattern, so that the
+    /// infinities, the NaNs and the subnormals all come up.
+    fn float(self: NumberCase) f64 {
+        return @bitCast(self.bits[0..8].*);
+    }
+
+    fn options(self: NumberCase) fluent.number_format.Options {
+        return .{
+            .minimum_fraction_digits = self.count(0),
+            .maximum_fraction_digits = self.count(1),
+            .minimum_significant_digits = self.count(2),
+            .maximum_significant_digits = self.count(3),
+            .minimum_integer_digits = self.count(4),
+            .use_grouping = self.set & (1 << 5) != 0,
+            .style = switch (self.style % 3) {
+                0 => .decimal,
+                1 => .percent,
+                else => .currency,
+            },
+        };
+    }
+
+    fn count(self: NumberCase, comptime index: u3) ?u8 {
+        if (self.set & (1 << index) == 0) return null;
+        const any = self.counts[index];
+        return if (self.set & (1 << 6) != 0) any else any % 45;
+    }
+
+    /// As the bytes `read` reads, for a corpus.
+    fn seed(comptime self: NumberCase) []const u8 {
+        const bytes = std.mem.toBytes(self);
+        return &bytes;
+    }
+
+    fn of(value: i128) NumberCase {
+        return .{ .bits = @bitCast(value), .shape = 0, .shift = 0, .set = 0, .style = 0, .counts = @splat(0) };
+    }
+
+    fn with(value: i128, set: u8, style: u8, counts: [5]u8) NumberCase {
+        var case: NumberCase = .of(value);
+        case.set = set;
+        case.style = style;
+        case.counts = counts;
+        return case;
+    }
+};
+
+const number_cases = [_]NumberCase{
+    .of(0),
+    .of(1),
+    .of(-1),
+    .of(1 << 53),
+    .of((1 << 53) + 1),
+    .of(std.math.maxInt(i64)),
+    .of(std.math.minInt(i64)),
+    .of(std.math.maxInt(u64)),
+    .of(std.math.maxInt(i128)),
+    .of(std.math.minInt(i128)),
+    // The bits of 1.5, 1e300 and infinity, for the target that reads floats.
+    .of(0x3FF8000000000000),
+    .of(0x7E37E43C8800759C),
+    .of(0x7FF0000000000000),
+    // Rounding to significant figures, with a carry out of the top.
+    .with(999_999, 0b0101000, 0, .{ 0, 0, 0, 2, 0 }),
+    .with(1250, 0b0101100, 0, .{ 0, 0, 1, 2, 0 }),
+    .with(std.math.minInt(i128), 0b0101000, 1, .{ 0, 0, 0, 40, 0 }),
+    // Padding on both sides, and a floor above its ceiling.
+    .with(-42, 0b0110011, 2, .{ 5, 1, 0, 0, 12 }),
+    .with(7, 0b1111111, 1, .{ 255, 0, 255, 0, 255 }),
+    // Zero as a float was written to more figures than anything else is.
+    .with(0, 0b0000100, 0, .{ 0, 0, 42, 0, 0 }),
+};
+
+const number_seeds = seeds: {
+    var seeds: [number_cases.len][]const u8 = undefined;
+    for (number_cases, &seeds) |case, *seed| seed.* = case.seed();
+    break :seeds seeds;
+};
+
 /// Drive `numberProperty` from a fuzzer's byte stream.
 fn fuzzNumber(_: void, smith: *Smith) !void {
-    // Every bit pattern, so the infinities, the NaNs and the subnormals all
-    // come up rather than only the numbers a person would think to write.
-    const bits = smith.value(u64);
-    const options: fluent.number_format.Options = .{
-        // The full `u8` range, not a sensible one: these are written by a
-        // translator, so what arrives is whatever was typed.
-        .minimum_integer_digits = smith.value(u8),
-        .minimum_fraction_digits = smith.value(u8),
-        .maximum_fraction_digits = smith.value(u8),
-        .minimum_significant_digits = smith.value(u8),
-        .maximum_significant_digits = smith.value(u8),
-        .use_grouping = smith.value(bool),
-        .style = smith.value(fluent.number_format.Style),
-    };
-    try numberProperty(.{ .float = @bitCast(bits) }, options);
-    // The same bits as an integer, and again with every one of an `i128`'s.
-    const low: i64 = @bitCast(bits);
-    try numberProperty(.{ .int = low }, options);
-    try numberProperty(.{ .int = @bitCast(@as([2]u64, .{ bits, bits })) }, options);
+    const case: NumberCase = .read(smith);
+    try numberProperty(.{ .float = case.float() }, case.options());
+    try numberProperty(.{ .int = case.int() }, case.options());
 }
 
 test "the number formatter holds up against any options" {
@@ -558,6 +661,190 @@ test "the number formatter holds up against any options" {
         try numberProperty(value, .{ .minimum_significant_digits = 40, .maximum_significant_digits = 1 });
         try numberProperty(value, .{ .maximum_significant_digits = 40 });
     }
+}
+
+// -- integers ----------------------------------------------------------------
+
+/// An integer comes out exactly as arithmetic says it should, by every route a
+/// translation can take it.
+///
+/// The number targets ask only that nothing breaks. This one knows the answer,
+/// which it works out on the value where the library works on the digits, so
+/// that a mistake in one is not repeated in the other.
+fn integerProperty(value: i128, options: fluent.number_format.Options) !void {
+    const formatter: fluent.number_format.Formatter = .{ .options = options };
+
+    var expected_buffer: [1024]u8 = undefined;
+    var expected = std.Io.Writer.fixed(&expected_buffer);
+    try writeExpected(value, options, &expected);
+
+    var buffer: [1024]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try formatter.formatInt(value, &w);
+    try testing.expectEqualStrings(expected.buffered(), w.buffered());
+
+    // Whatever a float holds exactly, it is written as the integer is. A
+    // percentage is multiplied by a hundred first, and must still fit.
+    const exact: u128 = if (options.style == .percent) (1 << 53) / 100 else 1 << 53;
+    if (@abs(value) <= exact) {
+        w = std.Io.Writer.fixed(&buffer);
+        try formatter.format(@floatFromInt(value), &w);
+        try testing.expectEqualStrings(expected.buffered(), w.buffered());
+    }
+
+    try pluralProperty(value);
+    try translationProperty(value);
+}
+
+/// What `formatInt` should write for `value`, in the root locale.
+fn writeExpected(value: i128, options: fluent.number_format.Options, w: *std.Io.Writer) !void {
+    // Wide enough for the percentage of any `i128`.
+    var magnitude: u256 = @abs(value);
+    if (options.style == .percent) magnitude *= 100;
+
+    var length: usize = 1;
+    var rest = magnitude / 10;
+    while (rest != 0) : (rest /= 10) length += 1;
+
+    var fraction: usize = undefined;
+    if (options.minimum_significant_digits != null or options.maximum_significant_digits != null) {
+        const least: usize = @max(1, options.minimum_significant_digits orelse 1);
+        const most: usize = @min(40, @max(least, options.maximum_significant_digits orelse 21));
+        if (length > most) {
+            const unit = try std.math.powi(u256, 10, @intCast(length - most));
+            magnitude = (magnitude + unit / 2) / unit * unit;
+        }
+        fraction = @min(least, 40) -| length;
+    } else {
+        const usual: u8 = if (options.style == .currency) options.currency_digits else 0;
+        fraction = @min(40, options.minimum_fraction_digits orelse usual);
+    }
+
+    var digits_buffer: [512]u8 = undefined;
+    const digits = try std.fmt.bufPrint(&digits_buffer, "{[value]d:0>[width]}", .{
+        .value = magnitude,
+        .width = @as(usize, options.minimum_integer_digits orelse 1),
+    });
+
+    if (value < 0) try w.writeByte('-');
+    for (digits, 0..) |digit, i| {
+        if (options.use_grouping and i != 0 and (digits.len - i) % 3 == 0) try w.writeByte(',');
+        try w.writeByte(digit);
+    }
+    if (fraction != 0) try w.writeByte('.');
+    try w.splatByteAll('0', fraction);
+}
+
+/// A plural rule sees only the last six digits of a large number, so it puts
+/// the number in the category of a small one that ends the same way.
+fn pluralProperty(value: i128) !void {
+    const magnitude = @abs(value);
+    const small = if (magnitude < 10_000_000) magnitude else 1_000_000 + magnitude % 1_000_000;
+
+    var buffer: [64]u8 = undefined;
+    const operands: fluent.plural.Operands = .fromDecimal(try std.fmt.bufPrint(&buffer, "{d}", .{value}));
+    try testing.expectEqual(magnitude, operands.i);
+    try testing.expectEqual(@as(u32, 0), operands.v);
+    const same: fluent.plural.Operands = .fromDecimal(try std.fmt.bufPrint(&buffer, "{d}", .{small}));
+
+    for ([_][]const u8{ "en", "ru", "cy", "ar", "pl", "fr", "kw", "br", "lt", "it" }) |tag| {
+        const locale = try fluent.Locale.parse(tag);
+        for ([_]fluent.plural.Kind{ .cardinal, .ordinal }) |kind| {
+            try testing.expectEqual(
+                fluent.plural.select(&locale, kind, same),
+                fluent.plural.select(&locale, kind, operands),
+            );
+        }
+    }
+}
+
+/// Written into a translation, an integer is printed as it was written and is
+/// the only integer its own variant key matches.
+fn translationProperty(value: i128) !void {
+    var bundle: fluent.Bundle = try .init(backing, .root);
+    defer bundle.deinit();
+    bundle.use_isolating = false;
+
+    var source_buffer: [512]u8 = undefined;
+    try bundle.addResource(try std.fmt.bufPrint(&source_buffer,
+        \\literal = {{ NUMBER({[n]d}, useGrouping: "false") }}
+        \\argument = {{ NUMBER($n, useGrouping: "false") }}
+        \\whole = {{ $n ->
+        \\    [{[n]d}] hit
+        \\   *[other] miss
+        \\ }}
+        \\decimal = {{ $n ->
+        \\    [{[n]d}.00] hit
+        \\   *[other] miss
+        \\ }}
+        \\moment = {{ DATETIME($n, dateStyle: "short", timeStyle: "medium") }}
+        \\
+    , .{ .n = value }), .{}, null);
+
+    var digits_buffer: [64]u8 = undefined;
+    const digits = try std.fmt.bufPrint(&digits_buffer, "{d}", .{value});
+    try expectText(&bundle, "literal", .int(value), digits);
+    try expectText(&bundle, "argument", .int(value), digits);
+
+    for ([_][]const u8{ "whole", "decimal" }) |id| {
+        try expectText(&bundle, id, .int(value), "hit");
+        // A float matches whatever rounds to it.
+        try expectText(&bundle, id, .float(@floatFromInt(value)), "hit");
+        if (value != std.math.maxInt(i128)) try expectText(&bundle, id, .int(value + 1), "miss");
+        if (value != std.math.minInt(i128)) try expectText(&bundle, id, .int(value - 1), "miss");
+    }
+
+    // As a moment it is a count of seconds, held to what fits in the
+    // milliseconds a moment is kept in.
+    const milliseconds = std.math.clamp(
+        @as(i256, value) * 1000,
+        std.math.minInt(i64),
+        std.math.maxInt(i64),
+    );
+    const moment = (try bundle.format(backing, "moment", &.{
+        .{ .name = "n", .value = .time(@intCast(milliseconds)) },
+    }, null)).?;
+    defer backing.free(moment);
+    try expectText(&bundle, "moment", .int(value), moment);
+}
+
+/// Check what message `id` says when `$n` is `value`.
+fn expectText(bundle: *fluent.Bundle, id: []const u8, value: fluent.Value, expected: []const u8) !void {
+    const text = (try bundle.format(backing, id, &.{.{ .name = "n", .value = value }}, null)).?;
+    defer backing.free(text);
+    try testing.expectEqualStrings(expected, text);
+}
+
+/// Drive `integerProperty` from a fuzzer's byte stream.
+fn fuzzInteger(_: void, smith: *Smith) !void {
+    const case: NumberCase = .read(smith);
+    try integerProperty(case.int(), case.options());
+}
+
+test "an integer is exact by every route" {
+    for (number_cases) |case| try integerProperty(case.int(), case.options());
+    // Both sides of every power of ten, where a digit is gained and lost.
+    for (0..39) |power| {
+        const ten = try std.math.powi(i128, 10, @intCast(power));
+        for ([_]i128{ ten - 1, ten, ten + 1, -ten }) |value| {
+            try integerProperty(value, .{});
+            try integerProperty(value, .{ .maximum_significant_digits = 3 });
+        }
+    }
+}
+
+test "a number case is laid out as its seed says" {
+    var input: [4 + @sizeOf(NumberCase)]u8 = undefined;
+    std.mem.writeInt(u32, input[0..4], @sizeOf(NumberCase), .little);
+    @memcpy(input[4..], number_seeds[14]);
+    var smith: Smith = .{ .in = &input };
+    const case: NumberCase = .read(&smith);
+    try testing.expectEqual(@as(i128, 1250), case.int());
+    const options = case.options();
+    try testing.expectEqual(@as(?u8, 1), options.minimum_significant_digits);
+    try testing.expectEqual(@as(?u8, 2), options.maximum_significant_digits);
+    try testing.expectEqual(@as(?u8, null), options.minimum_fraction_digits);
+    try testing.expect(options.use_grouping);
 }
 
 // -- plural operands ---------------------------------------------------------
@@ -715,47 +1002,148 @@ fn dateProperty(tag: []const u8, epoch_ms: i64, options: fluent.datetime_format.
     var buffer: [1024]u8 = undefined;
     var w = std.Io.Writer.fixed(&buffer);
     try bundle.dateTimeFormatter(options).format(epoch_ms, &w);
+
+    // Something is always shown, and none of it is half a character.
+    try testing.expect(w.buffered().len != 0);
+    try testing.expect(std.unicode.utf8ValidateSlice(w.buffered()));
 }
 
-/// Read a `datetime_format.Options` out of a fuzzer's byte stream.
-fn dateOptions(smith: *Smith) fluent.datetime_format.Options {
-    const O = fluent.datetime_format.Options;
+/// A moment and the options to write it with, laid out in bytes, for the
+/// reason `NumberCase` is.
+const DateCase = extern struct {
+    bits: [8]u8 align(1),
+    /// How far to shift the bits down. Most 64-bit numbers are moments
+    /// hundreds of thousands of years away, and this brings some of them home.
+    shift: u8,
+    locale: u8,
+    /// Whether the two styles are drawn, which is one time in four: either of
+    /// them switches off every option after it.
+    styled: u8,
+    /// A byte for each option, in the order `options` reads them. An even one
+    /// leaves its option unset, and an odd one chooses the value.
+    choices: [14]u8,
 
-    // Built by hand rather than with `smith.value(?T)`, so that the shape of
-    // what is generated is written down here: roughly half the fields set,
-    // each to any of its values.
-    const maybe = struct {
-        /// Read an optional value: about half of them are set.
-        fn f(s: *Smith, T: type) ?T {
-            return if (s.value(bool)) s.value(T) else null;
-        }
-    }.f;
+    /// Read one, with zeros for whatever the input is too short to say.
+    fn read(smith: *Smith) DateCase {
+        var bytes: [@sizeOf(DateCase)]u8 = @splat(0);
+        const len = smith.slice(&bytes);
+        @memset(bytes[len..], 0);
+        return std.mem.bytesToValue(DateCase, &bytes);
+    }
 
-    return .{
-        .date_style = maybe(smith, O.Style),
-        .time_style = maybe(smith, O.Style),
-        .weekday = maybe(smith, O.Width),
-        .era = maybe(smith, O.Width),
-        .year = maybe(smith, O.Numeric),
-        .month = maybe(smith, O.MonthWidth),
-        .day = maybe(smith, O.Numeric),
-        .hour = maybe(smith, O.Numeric),
-        .minute = maybe(smith, O.Numeric),
-        .second = maybe(smith, O.Numeric),
-        .fractional_second_digits = maybe(smith, u8),
-        .day_period = maybe(smith, O.Width),
-        .hour12 = maybe(smith, bool),
-        .time_zone_name = maybe(smith, O.TimeZoneName),
+    fn epochMilli(self: DateCase) i64 {
+        const whole: i64 = @bitCast(self.bits);
+        return whole >> @intCast(self.shift % 64);
+    }
+
+    fn tag(self: DateCase) []const u8 {
+        return date_locales[self.locale % date_locales.len];
+    }
+
+    fn options(self: DateCase) fluent.datetime_format.Options {
+        const O = fluent.datetime_format.Options;
+        const styled = self.styled % 4 == 1;
+        return .{
+            .date_style = if (styled) self.choice(0, O.Style) else null,
+            .time_style = if (styled) self.choice(1, O.Style) else null,
+            .weekday = self.choice(2, O.Width),
+            .era = self.choice(3, O.Width),
+            .year = self.choice(4, O.Numeric),
+            .month = self.choice(5, O.MonthWidth),
+            .day = self.choice(6, O.Numeric),
+            .hour = self.choice(7, O.Numeric),
+            .minute = self.choice(8, O.Numeric),
+            .second = self.choice(9, O.Numeric),
+            .fractional_second_digits = if (self.choices[10] & 1 != 0) self.choices[10] >> 1 else null,
+            .day_period = self.choice(11, O.Width),
+            .hour12 = if (self.choices[12] & 1 != 0) self.choices[12] & 2 != 0 else null,
+            .time_zone_name = self.choice(13, O.TimeZoneName),
+        };
+    }
+
+    fn choice(self: DateCase, comptime index: usize, comptime T: type) ?T {
+        const byte = self.choices[index];
+        if (byte & 1 == 0) return null;
+        const values = comptime std.enums.values(T);
+        return values[(byte >> 1) % values.len];
+    }
+
+    /// As the bytes `read` reads, for a corpus.
+    fn seed(comptime self: DateCase) []const u8 {
+        const bytes = std.mem.toBytes(self);
+        return &bytes;
+    }
+
+    fn of(epoch_ms: i64, locale: u8, styled: u8, choices: [14]u8) DateCase {
+        return .{ .bits = @bitCast(epoch_ms), .shift = 0, .locale = locale, .styled = styled, .choices = choices };
+    }
+};
+
+const date_seeds = seeds: {
+    const cases = [_]DateCase{
+        // Nothing asked for, at the epoch and at both ends of the range.
+        .of(0, 0, 0, @splat(0)),
+        .of(std.math.minInt(i64), 1, 0, @splat(0)),
+        .of(std.math.maxInt(i64), 2, 0, @splat(0)),
+        // Both styles, full.
+        .of(1_771_061_400_000, 3, 1, .{ 1, 1 } ++ @as([12]u8, @splat(0))),
+        // Every field at its first value, then at its second.
+        .of(1_771_061_400_000, 4, 0, @splat(1)),
+        .of(-62_135_596_800_000, 0, 0, @splat(3)),
+        // A weekday, a day and a month by name.
+        .of(-1, 1, 0, .{ 0, 0, 5, 0, 1, 9, 1, 0, 0, 0, 0, 0, 0, 0 }),
+        // No fraction digits and nothing else, which asks for no field at all.
+        .of(0, 3, 0, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 }),
+        // A 12-hour clock with its zone, and more fraction digits than exist.
+        .of(std.time.ms_per_day - 1, 2, 0, .{ 0, 0, 0, 0, 0, 0, 0, 1, 3, 3, 255, 5, 3, 7 }),
     };
-}
+    var seeds: [cases.len][]const u8 = undefined;
+    for (cases, &seeds) |case, *seed| seed.* = case.seed();
+    break :seeds seeds;
+};
 
 /// Drive `dateProperty` from a fuzzer's byte stream.
 fn fuzzDate(_: void, smith: *Smith) !void {
-    const tag = date_locales[smith.index(date_locales.len)];
-    // Every bit pattern, so the ends of the range and the moments before 1970
-    // come up rather than only plausible timestamps.
-    const epoch_ms: i64 = @bitCast(smith.value(u64));
-    try dateProperty(tag, epoch_ms, dateOptions(smith));
+    const case: DateCase = .read(smith);
+    try dateProperty(case.tag(), case.epochMilli(), case.options());
+}
+
+test "random bytes set every date option to every value it has" {
+    const O = fluent.datetime_format.Options;
+    const info = @typeInfo(O).@"struct";
+    // One bit for null and one for each value, as far as 63 of them.
+    var seen: [info.field_names.len]u64 = @splat(0);
+
+    var prng: std.Random.DefaultPrng = .init(0);
+    for (0..4096) |_| {
+        var input: [4 + @sizeOf(DateCase)]u8 = undefined;
+        prng.random().bytes(&input);
+        std.mem.writeInt(u32, input[0..4], @sizeOf(DateCase), .little);
+        var smith: Smith = .{ .in = &input };
+        const options = DateCase.read(&smith).options();
+        inline for (info.field_names, &seen) |name, *bits| {
+            const value = @field(options, name);
+            const index: usize = if (value) |v| switch (@typeInfo(@TypeOf(v))) {
+                .@"enum" => 1 + @as(usize, @backingInt(v)),
+                .bool => 1 + @as(usize, @intFromBool(v)),
+                .int => 1 + @as(usize, @min(v, 62)),
+                else => 0,
+            } else 0;
+            bits.* |= @as(u64, 1) << @intCast(index);
+        }
+    }
+
+    inline for (info.field_names, info.field_types, seen) |name, T, bits| {
+        const values = switch (@typeInfo(@typeInfo(T).optional.child)) {
+            .@"enum" => |e| e.field_names.len,
+            .bool => 2,
+            .int => 63,
+            // The zone, which a fuzzer has nothing to point at.
+            else => 0,
+        };
+        errdefer std.debug.print("{s} was not given every value\n", .{name});
+        try testing.expectEqual(@as(usize, values + 1), @popCount(bits));
+    }
 }
 
 test "the date formatter holds up against any options" {
@@ -1024,10 +1412,11 @@ pub const all = [_]Target{
     .{ .name = "roundtrip", .run = Driven(fuzzRoundTrip).run, .corpus = &source_seeds, .content_max = 4096 },
     // The smaller of this target's two buffers, so that both slices are fed.
     .{ .name = "resolve", .run = Driven(fuzzResolve).run, .corpus = &source_seeds, .content_max = 64 },
-    .{ .name = "numbers", .run = Driven(fuzzNumber).run, .corpus = &decimal_seeds, .content_max = 64 },
+    .{ .name = "numbers", .run = Driven(fuzzNumber).run, .corpus = &number_seeds, .content_max = @sizeOf(NumberCase) },
+    .{ .name = "integers", .run = Driven(fuzzInteger).run, .corpus = &number_seeds, .content_max = @sizeOf(NumberCase) },
     .{ .name = "operands", .run = Driven(fuzzOperands).run, .corpus = &decimal_seeds, .content_max = 64 },
     .{ .name = "locales", .run = Driven(fuzzLocale).run, .corpus = &tag_seeds, .content_max = 64 },
-    .{ .name = "dates", .run = Driven(fuzzDate).run, .corpus = &decimal_seeds, .content_max = 64 },
+    .{ .name = "dates", .run = Driven(fuzzDate).run, .corpus = &date_seeds, .content_max = @sizeOf(DateCase) },
     .{ .name = "patterns", .run = Driven(fuzzPattern).run, .corpus = &pattern_seeds, .content_max = 256 },
     .{ .name = "json", .run = Driven(fuzzJson).run, .corpus = &source_seeds, .content_max = 4096 },
     .{ .name = "affixes", .run = Driven(fuzzAffix).run, .corpus = &affix_seeds, .content_max = 128 },
@@ -1054,6 +1443,10 @@ test "fuzz: resolve" {
 
 test "fuzz: numbers" {
     try fuzzTarget("numbers", fuzzNumber);
+}
+
+test "fuzz: integers" {
+    try fuzzTarget("integers", fuzzInteger);
 }
 
 test "fuzz: operands" {

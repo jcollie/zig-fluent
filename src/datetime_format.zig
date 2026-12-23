@@ -615,6 +615,23 @@ pub const Formatter = struct {
         try testing.expectEqualStrings("2023-01", w.buffered());
     }
 
+    test "too many fraction digits are cut to three rather than losing the date" {
+        const names: Names = .{ .available_formats = &.{
+            .{ .skeleton = "Hms", .pattern = "HH:mm:ss" },
+        } };
+        for ([_]u8{ 3, 4, 25, 255 }) |digits| {
+            var buffer: [64]u8 = undefined;
+            var w = std.Io.Writer.fixed(&buffer);
+            try (Formatter{ .names = names, .options = .{
+                .hour = .@"2-digit",
+                .minute = .@"2-digit",
+                .second = .@"2-digit",
+                .fractional_second_digits = digits,
+            } }).format(1234, &w);
+            try testing.expectEqualStrings("00:00:01.234", w.buffered());
+        }
+    }
+
     fn buildSkeleton(self: Formatter, buffer: []u8) []const u8 {
         var w = std.Io.Writer.fixed(buffer);
         const o = self.options;
@@ -663,7 +680,11 @@ pub const Formatter = struct {
         }
         if (o.minute) |width| w.splatByteAll('m', if (width == .@"2-digit") 2 else 1) catch {};
         if (o.second) |width| w.splatByteAll('s', if (width == .@"2-digit") 2 else 1) catch {};
-        if (o.fractional_second_digits) |digits| w.splatByteAll('S', digits) catch {};
+        // Three at most, which is ECMA-402's limit and every digit a count of
+        // milliseconds has. Longer requests are cut to that here because an
+        // application can make one: enough of them outgrow what a pattern
+        // may hold, and the whole date would come out empty.
+        if (o.fractional_second_digits) |digits| w.splatByteAll('S', @min(digits, 3)) catch {};
 
         return w.buffered();
     }

@@ -1060,7 +1060,7 @@ $ zig build fuzz-run -- --input fuzz-findings/x.bin --target parse
 $ zig build fuzz-run -- --input .zig-cache/f/crash --target roundtrip
 ```
 
-There are ten targets:
+There are twelve targets:
 
 | | |
 |---|---|
@@ -1068,11 +1068,13 @@ There are ten targets:
 | `roundtrip` | the serializer, as both an archival round trip and a formatter |
 | `resolve` | a bundle formatting messages, over eight locales, with isolation and a transform switched on and off, errors collected, and the isolation marks checked for balance |
 | `numbers`, `dates` | `NUMBER()` and `DATETIME()`, options and all |
+| `integers` | integers printed, selected on, pluralized and read as moments, against answers worked out separately |
 | `operands` | the plural operands derived from arbitrary text |
 | `patterns` | CLDR patterns supplied by a consumer rather than by CLDR |
 | `locales` | the POSIX variables, given values that disagree with each other |
 | `json` | the interchange AST, plain and annotated |
 | `affixes` | the prefix and suffix a number pattern wraps around its digits |
+| `isolation` | arguments that try to end or outlast the isolation marks around them |
 
 Having no coverage feedback, what a clean sweep of the loop says is that the
 shapes it reaches are handled — and the shapes it reaches are the corpus in

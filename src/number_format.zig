@@ -386,7 +386,7 @@ pub const Formatter = struct {
         }
 
         // The same bounds as `roundSignificant`, and for the same reasons.
-        const minimum: usize = @max(1, least orelse 1);
+        const minimum: usize = @min(max_precision, @max(1, least orelse 1));
         const maximum: usize = @min(max_precision, @max(minimum, most orelse 21));
 
         // A digit more than `text`, for a carry out of the top: 99 to one
@@ -405,7 +405,7 @@ pub const Formatter = struct {
             }
         }
 
-        const fraction_length = @min(minimum, max_precision) -| text.len;
+        const fraction_length = minimum -| text.len;
         @memset(fraction_buffer[0..fraction_length], '0');
         return .{
             .integer = self.padInteger(if (all[0] == '0') all[1..] else all, integer_buffer),
@@ -451,7 +451,7 @@ pub const Formatter = struct {
         // print a fallback in the middle of somebody's sentence. Zero is the
         // one that mattered: it made the scientific rendering below ask for a
         // precision of minus one, which a fuzz target found as an overflow.
-        const minimum: usize = @max(1, self.options.minimum_significant_digits orelse 1);
+        const minimum: usize = @min(max_precision, @max(1, self.options.minimum_significant_digits orelse 1));
         const maximum: usize = @max(
             minimum,
             self.options.maximum_significant_digits orelse 21,
@@ -660,6 +660,15 @@ test "an integer is written as the float of the same value is" {
             }
         };
     };
+}
+
+test "zero is held to the same precision as every other number" {
+    const f: Formatter = .{ .options = .{ .minimum_significant_digits = 100 } };
+    const zeros: [39]u8 = @splat('0');
+    try expectFormat(f, 0, "0." ++ zeros);
+    try expectFormat(f, 1, "1." ++ zeros);
+    try expectFormatInt(f, 0, "0." ++ zeros);
+    try expectFormatInt(f, 1, "1." ++ zeros);
 }
 
 test "an integer keeps every digit" {
