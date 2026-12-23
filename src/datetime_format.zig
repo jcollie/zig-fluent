@@ -107,11 +107,7 @@ pub const Options = struct {
     pub const MonthWidth = enum { numeric, @"2-digit", narrow, short, long };
     pub const TimeZoneName = enum { short, long, short_offset, long_offset };
 
-    /// Whether any field at all was asked for.
-    ///
-    /// ECMA-402 falls back to year, month and day when nothing is requested,
-    /// which is what makes a bare `DATETIME($d)` show a date rather than
-    /// nothing.
+    /// Whether nothing at all was asked for.
     pub fn isEmpty(self: Options) bool {
         return self.date_style == null and self.time_style == null and
             self.weekday == null and self.era == null and self.year == null and
@@ -388,8 +384,21 @@ pub const Formatter = struct {
 
         var buffer: [64]u8 = undefined;
         var skeleton = self.buildSkeleton(&buffer);
-        // ECMA-402's default when nothing at all was asked for.
-        if (skeleton.len == 0) skeleton = "yMd";
+        // Every field there is, each at its widest, is more letters than
+        // zig-datetime takes, and a request it refuses would come out empty.
+        // These are the widths to give up: a minute and a second beside an
+        // hour are two digits whatever was asked for, and an offset is the
+        // same offset in its short form. What is left is exactly the limit.
+        if (skeleton.len > cldr.max_skeleton) {
+            var shorter = self;
+            if (o.minute != null) shorter.options.minute = .numeric;
+            if (o.second != null) shorter.options.second = .numeric;
+            if (o.time_zone_name) |name| shorter.options.time_zone_name = switch (name) {
+                .short, .long => .short,
+                .short_offset, .long_offset => .short_offset,
+            };
+            skeleton = shorter.buildSkeleton(&buffer);
+        }
 
         // ECMA-402 asks for the hour at the width it was requested -- `hour:
         // "numeric"` is "8:05", not the "08:05" an en-GB pattern would give
@@ -634,7 +643,20 @@ pub const Formatter = struct {
 
     fn buildSkeleton(self: Formatter, buffer: []u8) []const u8 {
         var w = std.Io.Writer.fixed(buffer);
-        const o = self.options;
+        var o = self.options;
+
+        // ECMA-402's default when no field of a date or a time was asked for.
+        // An era and a zone are not among them: each says something about a
+        // date, so asking for one alone gets the date as well.
+        if (o.weekday == null and o.year == null and o.month == null and
+            o.day == null and o.day_period == null and o.hour == null and
+            o.minute == null and o.second == null and
+            (o.fractional_second_digits orelse 0) == 0)
+        {
+            o.year = .numeric;
+            o.month = .numeric;
+            o.day = .numeric;
+        }
 
         // The text fields are spelled as V8 spells them: three letters for
         // short, four for long, five for narrow. The length matters for the
@@ -685,6 +707,14 @@ pub const Formatter = struct {
         // application can make one: enough of them outgrow what a pattern
         // may hold, and the whole date would come out empty.
         if (o.fractional_second_digits) |digits| w.splatByteAll('S', @min(digits, 3)) catch {};
+        // The letters V8 asks for. `z` is the zone's name, which is written
+        // as its offset here, there being no names to write.
+        if (o.time_zone_name) |name| w.writeAll(switch (name) {
+            .short => "z",
+            .long => "zzzz",
+            .short_offset => "O",
+            .long_offset => "OOOO",
+        }) catch {};
 
         return w.buffered();
     }

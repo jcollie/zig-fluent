@@ -969,11 +969,13 @@ const period_widths = [3][]const u8{ "wide", "abbreviated", "narrow" };
 
 /// The field letters this implementation can put in a skeleton.
 ///
-/// `B` is the flexible day period, which `dayPeriod` asks for. CLDR lists
+/// `B` is the flexible day period, which `dayPeriod` asks for, and `v` the
+/// zone, which `timeZoneName` does: CLDR files a time with its zone under `v`
+/// alone, and a request for any other kind of zone is matched to it. CLDR lists
 /// formats for a good many more -- week of year, quarters -- but `DATETIME()`
 /// has no option that asks for them, so keeping their entries would be
 /// carrying data nothing can reach. This cuts the table by roughly half.
-const skeleton_letters = "GyMEBdhHms";
+const skeleton_letters = "GyMEBdhHmsv";
 
 const style_names = [4][]const u8{ "full", "long", "medium", "short" };
 const weekday_keys = [7][]const u8{ "sun", "mon", "tue", "wed", "thu", "fri", "sat" };

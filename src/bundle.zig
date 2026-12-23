@@ -279,9 +279,40 @@ pub const Call = struct {
     }
 
     /// A named option matched against an enum's field names.
+    ///
+    /// ECMA-402 spells a value of two words in camel case and Zig spells a
+    /// field of two in snake case, so `"shortOffset"` matches `short_offset`.
     pub fn enumOption(self: Call, comptime T: type, name: []const u8) ?T {
         const text = self.stringOption(name) orelse return null;
+        inline for (comptime std.enums.values(T)) |value| {
+            const camel = comptime camelCase(@tagName(value));
+            if (std.mem.eql(u8, text, camel)) return value;
+        }
         return std.meta.stringToEnum(T, text);
+    }
+
+    /// `snake` with each underscore dropped and the letter after it
+    /// capitalized.
+    fn camelCase(comptime snake: []const u8) []const u8 {
+        comptime {
+            var out: []const u8 = "";
+            var capitalize = false;
+            for (snake) |c| {
+                if (c == '_') {
+                    capitalize = true;
+                    continue;
+                }
+                out = out ++ .{if (capitalize) std.ascii.toUpper(c) else c};
+                capitalize = false;
+            }
+            return out;
+        }
+    }
+
+    test camelCase {
+        try std.testing.expectEqualStrings("shortOffset", comptime camelCase("short_offset"));
+        try std.testing.expectEqualStrings("2-digit", comptime camelCase("2-digit"));
+        try std.testing.expectEqualStrings("long", comptime camelCase("long"));
     }
 
     test enumOption {

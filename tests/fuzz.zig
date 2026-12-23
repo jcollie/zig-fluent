@@ -989,6 +989,14 @@ test "language tags parse or are refused, and nothing else" {
 /// name or a numeral, which clock the time is on, and what the digits are.
 const date_locales = [_][]const u8{ "en", "de", "ja", "ar-EG", "fi" };
 
+/// The zones they are read in, as POSIX rules: none, half an hour off, one
+/// that changes its clocks, one with seconds in its offset, and the furthest
+/// either way that a rule can say.
+const date_zones = [_][]const u8{
+    "UTC0",       "IST-5:30", "EST5EDT,M3.2.0,M11.1.0",
+    "LMT4:56:02", "XXX-24",   "XXX24",
+};
+
 /// No moment and no combination of options can make the date formatter run
 /// past its buffers or fail to terminate.
 ///
@@ -1019,6 +1027,8 @@ const DateCase = extern struct {
     /// Whether the two styles are drawn, which is one time in four: either of
     /// them switches off every option after it.
     styled: u8,
+    /// Which zone the clock is read in; see `date_zones`.
+    zone: u8,
     /// A byte for each option, in the order `options` reads them. An even one
     /// leaves its option unset, and an odd one chooses the value.
     choices: [14]u8,
@@ -1075,7 +1085,7 @@ const DateCase = extern struct {
     }
 
     fn of(epoch_ms: i64, locale: u8, styled: u8, choices: [14]u8) DateCase {
-        return .{ .bits = @bitCast(epoch_ms), .shift = 0, .locale = locale, .styled = styled, .choices = choices };
+        return .{ .bits = @bitCast(epoch_ms), .shift = 0, .locale = locale, .styled = styled, .zone = locale, .choices = choices };
     }
 };
 
@@ -1092,6 +1102,8 @@ const date_seeds = seeds: {
         .of(-62_135_596_800_000, 0, 0, @splat(3)),
         // A weekday, a day and a month by name.
         .of(-1, 1, 0, .{ 0, 0, 5, 0, 1, 9, 1, 0, 0, 0, 0, 0, 0, 0 }),
+        // Every field at its widest: more letters than a skeleton may have.
+        .of(2046, 3, 0, .{ 0, 0, 1, 1, 3, 5, 3, 3, 3, 3, 7, 1, 3, 7 }),
         // No fraction digits and nothing else, which asks for no field at all.
         .of(0, 3, 0, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 }),
         // A 12-hour clock with its zone, and more fraction digits than exist.
@@ -1105,7 +1117,10 @@ const date_seeds = seeds: {
 /// Drive `dateProperty` from a fuzzer's byte stream.
 fn fuzzDate(_: void, smith: *Smith) !void {
     const case: DateCase = .read(smith);
-    try dateProperty(case.tag(), case.epochMilli(), case.options());
+    var options = case.options();
+    const zone: fluent.datetime_format.TimeZone = try .fromRule(date_zones[case.zone % date_zones.len]);
+    options.time_zone = &zone;
+    try dateProperty(case.tag(), case.epochMilli(), options);
 }
 
 test "random bytes set every date option to every value it has" {

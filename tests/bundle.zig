@@ -669,6 +669,54 @@ test "fractionalSecondDigits writes the fraction after the seconds" {
     try expectDate("ar-EG", ", minute: \"2-digit\", second: \"2-digit\", fractionalSecondDigits: 1", "٠٣:٠٧٫٢");
 }
 
+test "timeZoneName writes the zone where the locale puts it" {
+    const short = ", hour: \"numeric\", minute: \"2-digit\", timeZoneName: \"shortOffset\"";
+    try expectDate("en", short, "2:03\u{202F}PM GMT+0");
+    try expectDate("fr", short, "14:03 UTC+0");
+    // Malayalam files a time and its zone with the zone first, and Galician
+    // with a comma between them.
+    try expectDate("ml", short, "GMT+0 2:03 PM");
+    try expectDate("gl", short, "14:03, GMT+0");
+    try expectDate("en", ", hour: \"numeric\", timeZoneName: \"longOffset\"", "2\u{202F}PM GMT+00:00");
+    // The names are not carried, so a zone asked for by name is its offset.
+    try expectDate("en", ", hour: \"numeric\", timeZoneName: \"short\"", "2\u{202F}PM GMT+0");
+    try expectDate("en", ", hour: \"numeric\", timeZoneName: \"long\"", "2\u{202F}PM GMT+00:00");
+}
+
+test "timeZoneName is the zone the clock is read in" {
+    var bundle = try bundleFor("fi", "d = { DATETIME($t, hour: \"numeric\", minute: \"2-digit\", timeZoneName: \"longOffset\") }\n");
+    defer bundle.deinit();
+    const kolkata: fluent.datetime_format.TimeZone = try .fromRule("IST-5:30");
+    bundle.time_zone = &kolkata;
+    try expectMessage(&bundle, "d", &.{.{ .name = "t", .value = .time(moment) }}, "19.33 UTC+05.30");
+}
+
+test "every field at its widest is not too much to ask for" {
+    try expectDate(
+        "en",
+        ", era: \"narrow\", year: \"2-digit\", month: \"narrow\", weekday: \"narrow\", day: \"2-digit\"" ++
+            ", dayPeriod: \"narrow\", hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\"" ++
+            ", fractionalSecondDigits: 3, timeZoneName: \"longOffset\"",
+        "W, S 09, 26 A, 02:03:07.250\u{202F}in the afternoon GMT+0",
+    );
+    // What was not asked for is not added to make it fit.
+    try expectDate(
+        "en",
+        ", era: \"narrow\", year: \"2-digit\", month: \"narrow\", weekday: \"narrow\", day: \"2-digit\"" ++
+            ", dayPeriod: \"narrow\", hour: \"2-digit\", minute: \"2-digit\", timeZoneName: \"longOffset\"",
+        "W, S 09, 26 A, 02:03\u{202F}in the afternoon GMT+00:00",
+    );
+}
+
+test "an era or a zone asked for alone still gets the date" {
+    // ECMA-402 counts neither as a field of a date or a time, so the default
+    // of year, month and day applies.
+    try expectDate("en", ", timeZoneName: \"shortOffset\"", "9/9/2026, GMT+0");
+    try expectDate("fi", ", timeZoneName: \"shortOffset\"", "9.9.2026 klo UTC+0");
+    try expectDate("en", ", era: \"short\"", "9/9/2026 AD");
+    try expectDate("en", ", weekday: \"long\", timeZoneName: \"shortOffset\"", "Wednesday, GMT+0");
+}
+
 test "a numeric hour is written as wide as it was asked for" {
     // British English and German file `HH:mm` under `Hm`. `Intl` asks ICU to
     // match the hour's length to the request, so `hour: "numeric"` drops the

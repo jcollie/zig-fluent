@@ -857,7 +857,7 @@ committed, so there is nothing to install and nothing to link.
 Each table is a separate declaration in a separate file, so you pay for what you
 reference and nothing else. Measured at `-OReleaseSmall` on x86-64 Linux: a
 program that parses a resource and reads the tree is **164 KB**; one that also
-formats a number and a date is **2.5 MB**, which is the CLDR data for all 657
+formats a number and a date is **2.6 MB**, which is the CLDR data for all 657
 locales.
 
 **Plural rules** are CLDR's, cardinal and ordinal, for the 225 and 109 locales
@@ -924,9 +924,9 @@ is a CLDR release behind, and the rest come down to three things:
 - **Measurement units.** `cldr-units-full` is a further ~100 MB, and
   `NUMBER()`'s option list cannot select a unit style from FTL anyway.
 - **Time zone display names.** `timeZoneNames.json` is 45 KB per locale, nearly
-  all of it names. A zone is written as its offset, or as the designation the
-  IANA database gives it — never wrong, only less friendly than "Central
-  European Summer Time". The *wrapper* around that offset is localized, since it
+  all of it names. A zone is written as its offset even when `timeZoneName` asks
+  for its name — never wrong, only less friendly than "Central European Summer
+  Time". The *wrapper* around that offset is localized, since it
   is four strings rather than a table: French writes `UTC−05:00` with a real
   minus sign and Persian `(‎−۰۵:۰۰ گرینویچ)`.
 - **Compact notation** ("1.2M"). The plural rules read it, because CLDR's own
