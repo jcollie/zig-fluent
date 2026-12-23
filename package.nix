@@ -14,7 +14,7 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "zig-fluent";
-  version = "0.6.0";
+  version = "0.7.0-dev";
 
   # Named rather than filtered, so that editing something outside this list --
   # the flake, a scratch file, the plan -- does not rebuild the package.
