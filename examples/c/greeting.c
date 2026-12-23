@@ -274,21 +274,21 @@ int main(int argc, char **argv)
 
 	say(bundles[chosen], "welcome", NULL);
 
-	static const double counts[] = { 0, 1, 2, 5, 21 };
+	static const int counts[] = { 0, 1, 2, 5, 21 };
 	for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i += 1) {
-		fluent_args_set_number(args, "count", counts[i]);
+		fluent_args_set_int64(args, "count", counts[i]);
 		say(bundles[chosen], "new-photos", args);
 	}
 
 	fluent_args_clear(args);
 	fluent_args_set_string(args, "user", "Ada", 3);
-	fluent_args_set_number(args, "count", 3);
+	fluent_args_set_int64(args, "count", 3);
 	fluent_args_set_datetime(args, "when", WHEN);
 	say(bundles[chosen], "shared-with-you", args);
 
 	fluent_args_clear(args);
 	fluent_args_set_number(args, "used", 12345.678);
-	fluent_args_set_number(args, "total", 50000);
+	fluent_args_set_int64(args, "total", 50000);
 	say(bundles[chosen], "storage", args);
 
 	fluent_args_free(args);

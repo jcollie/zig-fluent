@@ -663,13 +663,48 @@ pub export fn fluent_args_set_string(
 }
 
 pub export fn fluent_args_set_number(handle: *CArgs, name: [*:0]const u8, value: f64) bool {
-    return ArgList.of(handle).set(span(name), .num(value));
+    return ArgList.of(handle).set(span(name), .float(value));
+}
+
+pub export fn fluent_args_set_int64(handle: *CArgs, name: [*:0]const u8, value: i64) bool {
+    return ArgList.of(handle).set(span(name), .int(value));
+}
+
+pub export fn fluent_args_set_uint64(handle: *CArgs, name: [*:0]const u8, value: u64) bool {
+    return ArgList.of(handle).set(span(name), .int(value));
 }
 
 pub export fn fluent_args_set_number_with(
     handle: *CArgs,
     name: [*:0]const u8,
     value: f64,
+    options: ?*const NumberOptions,
+) bool {
+    return setNumberWith(handle, name, .{ .float = value }, options);
+}
+
+pub export fn fluent_args_set_int64_with(
+    handle: *CArgs,
+    name: [*:0]const u8,
+    value: i64,
+    options: ?*const NumberOptions,
+) bool {
+    return setNumberWith(handle, name, .{ .int = value }, options);
+}
+
+pub export fn fluent_args_set_uint64_with(
+    handle: *CArgs,
+    name: [*:0]const u8,
+    value: u64,
+    options: ?*const NumberOptions,
+) bool {
+    return setNumberWith(handle, name, .{ .int = value }, options);
+}
+
+fn setNumberWith(
+    handle: *CArgs,
+    name: [*:0]const u8,
+    value: fluent.Numeric,
     options: ?*const NumberOptions,
 ) bool {
     const from = if (options) |given| readSized(NumberOptions, given) orelse return false else NumberOptions.default;

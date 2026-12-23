@@ -233,8 +233,9 @@ fn resolveProperty(
     if (settings.twice) try bundle.addResource(input, add, &errors);
 
     const args: fluent.Args = &.{
-        .{ .name = "n", .value = .num(count) },
-        .{ .name = "count", .value = .num(count) },
+        .{ .name = "n", .value = .float(count) },
+        // The same bits as an integer, so that both kinds are resolved.
+        .{ .name = "count", .value = .int(@as(i64, @bitCast(count))) },
         .{ .name = "name", .value = .{ .string = word } },
         .{ .name = "t", .value = .time(if (std.math.isFinite(count))
             @intFromFloat(@min(1e15, @max(-1e15, count)))
@@ -503,13 +504,13 @@ test "an argument cannot end its own isolation" {
 /// translator, so they arrive as whatever was typed, and the formatter has to
 /// hold up against a minimum above a maximum and a hundred significant figures
 /// of a subnormal.
-fn numberProperty(value: f64, options: fluent.number_format.Options) !void {
+fn numberProperty(value: fluent.Numeric, options: fluent.number_format.Options) !void {
     var bundle: fluent.Bundle = try .init(backing, .root);
     defer bundle.deinit();
 
     var buffer: [1024]u8 = undefined;
     var w = std.Io.Writer.fixed(&buffer);
-    try bundle.numberFormatter(options).format(value, &w);
+    try value.write(bundle.numberFormatter(options), &w);
 
     // Whatever came out, the plural rules must be able to read it back.
     _ = fluent.plural.Operands.fromDecimal(w.buffered());
@@ -519,8 +520,8 @@ fn numberProperty(value: f64, options: fluent.number_format.Options) !void {
 fn fuzzNumber(_: void, smith: *Smith) !void {
     // Every bit pattern, so the infinities, the NaNs and the subnormals all
     // come up rather than only the numbers a person would think to write.
-    const value: f64 = @bitCast(smith.value(u64));
-    try numberProperty(value, .{
+    const bits = smith.value(u64);
+    const options: fluent.number_format.Options = .{
         // The full `u8` range, not a sensible one: these are written by a
         // translator, so what arrives is whatever was typed.
         .minimum_integer_digits = smith.value(u8),
@@ -529,15 +530,25 @@ fn fuzzNumber(_: void, smith: *Smith) !void {
         .minimum_significant_digits = smith.value(u8),
         .maximum_significant_digits = smith.value(u8),
         .use_grouping = smith.value(bool),
-    });
+        .style = smith.value(fluent.number_format.Style),
+    };
+    try numberProperty(.{ .float = @bitCast(bits) }, options);
+    // The same bits as an integer, and again with every one of an `i128`'s.
+    const low: i64 = @bitCast(bits);
+    try numberProperty(.{ .int = low }, options);
+    try numberProperty(.{ .int = @bitCast(@as([2]u64, .{ bits, bits })) }, options);
 }
 
 test "the number formatter holds up against any options" {
-    const values = [_]f64{
-        0,                      -0.0,                       1,                 -1,
-        0.5,                    1234567.891,                1e300,             -1e300,
-        std.math.floatMin(f64), std.math.floatTrueMin(f64), std.math.nan(f64), std.math.inf(f64),
-        -std.math.inf(f64),
+    const values = [_]fluent.Numeric{
+        .{ .float = 0 },                      .{ .float = -0.0 },
+        .{ .float = 1 },                      .{ .float = -1 },
+        .{ .float = 0.5 },                    .{ .float = 1234567.891 },
+        .{ .float = 1e300 },                  .{ .float = -1e300 },
+        .{ .float = std.math.floatMin(f64) }, .{ .float = std.math.floatTrueMin(f64) },
+        .{ .float = std.math.nan(f64) },      .{ .float = std.math.inf(f64) },
+        .{ .float = -std.math.inf(f64) },     .{ .int = 0 },
+        .{ .int = std.math.maxInt(i128) },    .{ .int = std.math.minInt(i128) },
     };
     for (values) |value| {
         try numberProperty(value, .{});

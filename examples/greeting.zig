@@ -154,20 +154,20 @@ pub fn main(init: std.process.Init) !void {
     const when: i64 = 1_771_061_400_000;
 
     try say(out, chosen, gpa, "welcome", &.{});
-    for ([_]f64{ 0, 1, 2, 5, 21 }) |count| {
+    for ([_]u32{ 0, 1, 2, 5, 21 }) |count| {
         try say(out, chosen, gpa, "new-photos", &.{
-            .{ .name = "count", .value = .num(count) },
+            .{ .name = "count", .value = .int(count) },
         });
     }
     try say(out, chosen, gpa, "shared-with-you", &.{
         .{ .name = "user", .value = .{ .string = "Ada" } },
         .{ .name = "gender", .value = .{ .string = "female" } },
-        .{ .name = "count", .value = .num(3) },
+        .{ .name = "count", .value = .int(3) },
         .{ .name = "when", .value = .time(when) },
     });
     try say(out, chosen, gpa, "storage", &.{
-        .{ .name = "used", .value = .num(12345.678) },
-        .{ .name = "total", .value = .num(50000) },
+        .{ .name = "used", .value = .float(12345.678) },
+        .{ .name = "total", .value = .int(50000) },
     });
 
     try out.flush();
@@ -307,7 +307,7 @@ test "the Polish translation counts four ways and agrees with gender" {
     };
 
     for (counted) |case| {
-        const args: fluent.Args = &.{.{ .name = "count", .value = .num(case.count) }};
+        const args: fluent.Args = &.{.{ .name = "count", .value = .float(case.count) }};
         const text = try bundle.format(testing.allocator, "new-photos", args, null) orelse
             return error.MissingMessage;
         defer testing.allocator.free(text);
@@ -328,7 +328,7 @@ test "the Polish translation counts four ways and agrees with gender" {
         const args: fluent.Args = &.{
             .{ .name = "user", .value = .{ .string = "Ada" } },
             .{ .name = "gender", .value = .{ .string = case.gender } },
-            .{ .name = "count", .value = .num(1) },
+            .{ .name = "count", .value = .int(1) },
             .{ .name = "when", .value = .time(1_771_061_400_000) },
         };
         const text = try bundle.format(testing.allocator, "shared-with-you", args, null) orelse
@@ -352,10 +352,10 @@ test "every shipped translation formats without reporting an error" {
     const args: fluent.Args = &.{
         .{ .name = "user", .value = .{ .string = "Ada" } },
         .{ .name = "gender", .value = .{ .string = "female" } },
-        .{ .name = "count", .value = .num(3) },
+        .{ .name = "count", .value = .int(3) },
         .{ .name = "when", .value = .time(1_771_061_400_000) },
-        .{ .name = "used", .value = .num(12345.678) },
-        .{ .name = "total", .value = .num(50000) },
+        .{ .name = "used", .value = .float(12345.678) },
+        .{ .name = "total", .value = .int(50000) },
     };
 
     for (catalog) |entry| {

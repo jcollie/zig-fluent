@@ -357,6 +357,29 @@ fn transform(scope: *Scope, text: []const u8) Error![]const u8 {
     return out.written();
 }
 
+/// The number a literal stands for: a float if it was written with a decimal
+/// point, and otherwise an integer.
+fn literalNumber(literal: ast.NumberLiteral) value_mod.Number {
+    const written_whole = std.mem.findScalar(u8, literal.value, '.') == null;
+    const whole = if (written_whole) literal.toInt() else null;
+    // Two more are floats: `-0`, whose sign an integer would lose, and one
+    // with more digits than an integer has room for.
+    const exact = if (whole) |n| n != 0 or literal.value[0] != '-' else false;
+    return .{
+        .value = if (exact) .{ .int = whole.? } else .{ .float = literal.toFloat() },
+        // A literal's own precision is meaningful: `{ NUMBER(1.0) }` must
+        // print `1.0`, so the digits written become the floor.
+        .options = .{ .minimum_fraction_digits = literal.precision() },
+    };
+}
+
+test literalNumber {
+    try std.testing.expectEqual(value_mod.Numeric{ .int = 9007199254740993 }, literalNumber(.{ .value = "9007199254740993" }).value);
+    try std.testing.expectEqual(value_mod.Numeric{ .float = 1 }, literalNumber(.{ .value = "1.0" }).value);
+    try std.testing.expect(std.math.signbit(literalNumber(.{ .value = "-0" }).value.float));
+    try std.testing.expectEqual(value_mod.Numeric{ .float = 1e40 }, literalNumber(.{ .value = "10000000000000000000000000000000000000000" }).value);
+}
+
 /// Resolve whatever was inside a placeable.
 fn resolveExpression(scope: *Scope, expression: *const ast.Expression) Error!Value {
     return switch (expression.*) {
@@ -365,14 +388,7 @@ fn resolveExpression(scope: *Scope, expression: *const ast.Expression) Error!Val
             literal.unescape(&out.writer) catch return error.OutOfMemory;
             break :blk .{ .string = out.written() };
         },
-        .number_literal => |literal| .{
-            .number = .{
-                .value = literal.toFloat(),
-                // A literal's own precision is meaningful: `{ NUMBER(1.0) }` must
-                // print `1.0`, so the digits written become the floor.
-                .options = .{ .minimum_fraction_digits = literal.precision() },
-            },
-        },
+        .number_literal => |literal| .{ .number = literalNumber(literal) },
         .variable_reference => |id| resolveVariable(scope, id.name),
         .message_reference => |reference| resolveMessageReference(scope, reference),
         .term_reference => |reference| resolveTermReference(scope, reference),
@@ -471,10 +487,7 @@ fn resolveNamedArguments(scope: *Scope, call: ast.CallArguments) Error!Args {
                     literal.unescape(&text.writer) catch return error.OutOfMemory;
                     break :blk .{ .string = text.written() };
                 },
-                .number => |literal| .{ .number = .{
-                    .value = literal.toFloat(),
-                    .options = .{ .minimum_fraction_digits = literal.precision() },
-                } },
+                .number => |literal| .{ .number = literalNumber(literal) },
             },
         };
     }
@@ -527,7 +540,14 @@ fn resolveSelect(scope: *Scope, select: ast.SelectExpression) Error!Value {
 fn matches(scope: *Scope, selector: Value, key: ast.VariantKey) bool {
     switch (key) {
         .number => |literal| return switch (selector) {
-            .number => |number| number.value == literal.toFloat(),
+            .number => |number| switch (number.value) {
+                // An integer matches only the key that is exactly it. A float
+                // matches the key that reads as the same float, since rounding
+                // is what made it one: 1e23 is not quite 10^23, and a key
+                // spelling that out has to match it all the same.
+                .int => |n| literal.toInt() == n,
+                .float => |n| n == literal.toFloat(),
+            },
             else => false,
         },
         .identifier => |id| switch (selector) {
@@ -565,7 +585,7 @@ fn pluralCategory(scope: *Scope, number: value_mod.Number) plural.Category {
 
     var buffer: [512]u8 = undefined;
     var w = std.Io.Writer.fixed(&buffer);
-    plain.format(number.value, &w) catch return .other;
+    number.value.write(plain, &w) catch return .other;
 
     return plural.select(
         &scope.bundle.locale,
@@ -582,7 +602,7 @@ pub fn writeValue(scope: *Scope, v: Value, w: *std.Io.Writer) std.Io.Writer.Erro
         // resolved look wrong to whoever sees it, rather than looking like
         // something the translator wrote.
         .none => |label| try w.print("{{{s}}}", .{label}),
-        .number => |number| try scope.bundle.numberFormatter(number.options).format(number.value, w),
+        .number => |number| try number.value.write(scope.bundle.numberFormatter(number.options), w),
         .datetime => |moment| try scope.bundle.writeDateTime(moment, w),
     }
 }
@@ -609,7 +629,7 @@ test writeValue {
     try std.testing.expectEqualStrings("plain", w.buffered());
 
     w = std.Io.Writer.fixed(&buffer);
-    try writeValue(&scope, .num(1234.5), &w);
+    try writeValue(&scope, .float(1234.5), &w);
     try std.testing.expectEqualStrings("1,234.5", w.buffered());
 
     // A value that could not be resolved renders inside braces, so that it

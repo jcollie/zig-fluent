@@ -141,10 +141,11 @@ pub const Table = struct {
 
 /// The number a plural rule is asked about, decomposed into CLDR's operands.
 pub const Operands = struct {
-    /// The absolute value.
+    /// The absolute value, to the nearest float. The rules are not evaluated
+    /// with it, but with `i` and `t`, which together say the same exactly.
     n: f64 = 0,
     /// The integer part.
-    i: u64 = 0,
+    i: u128 = 0,
     /// Visible fraction digits, with trailing zeros.
     v: u32 = 0,
     /// Visible fraction digits, without trailing zeros.
@@ -194,26 +195,26 @@ pub const Operands = struct {
         // overflows on a long enough run of digits, and `byte - '0'` wraps
         // below zero for any byte under `'0'`. A fuzz target found both.
         var shift = self.e;
-        var carried: u64 = 0;
+        var carried: u128 = 0;
         while (shift > 0 and fraction_text.len > 0) : (shift -= 1) {
             const byte = fraction_text[0];
             fraction_text = fraction_text[1..];
             if (!std.ascii.isDigit(byte)) continue;
-            carried = std.math.mul(u64, carried, 10) catch std.math.maxInt(u64);
-            carried = std.math.add(u64, carried, byte - '0') catch std.math.maxInt(u64);
+            carried = std.math.mul(u128, carried, 10) catch std.math.maxInt(u128);
+            carried = std.math.add(u128, carried, byte - '0') catch std.math.maxInt(u128);
         }
 
         for (integer_text) |c| {
             if (!std.ascii.isDigit(c)) continue; // a grouping separator
-            self.i = std.math.mul(u64, self.i, 10) catch std.math.maxInt(u64);
-            self.i = std.math.add(u64, self.i, c - '0') catch std.math.maxInt(u64);
+            self.i = std.math.mul(u128, self.i, 10) catch std.math.maxInt(u128);
+            self.i = std.math.add(u128, self.i, c - '0') catch std.math.maxInt(u128);
         }
 
         // The digits that moved across, then the zeros for whatever exponent
         // was left over after the fraction ran out.
         const moved = self.e - shift;
         self.i = saturatingScale(self.i, moved);
-        self.i = std.math.add(u64, self.i, carried) catch std.math.maxInt(u64);
+        self.i = std.math.add(u128, self.i, carried) catch std.math.maxInt(u128);
         self.i = saturatingScale(self.i, shift);
 
         // Saturating, because this is public and takes any slice: a string
@@ -259,10 +260,9 @@ pub const Operands = struct {
     }
 
     /// Multiply by a power of ten, saturating rather than wrapping.
-    /// Multiply by a power of ten, saturating rather than wrapping.
-    fn saturatingScale(value: u64, power: u32) u64 {
-        const factor = std.math.powi(u64, 10, power) catch return std.math.maxInt(u64);
-        return std.math.mul(u64, value, factor) catch std.math.maxInt(u64);
+    fn saturatingScale(value: u128, power: u32) u128 {
+        const factor = std.math.powi(u128, 10, power) catch return std.math.maxInt(u128);
+        return std.math.mul(u128, value, factor) catch std.math.maxInt(u128);
     }
 
     /// Read a run of digits as an integer, skipping anything that is not one
@@ -277,16 +277,19 @@ pub const Operands = struct {
         return total;
     }
 
-    /// The value of one CLDR operand, as the rule evaluator wants it.
-    fn operandValue(self: Operands, operand: Operand) f64 {
+    /// The value of one CLDR operand, or null for an `n` that is not whole.
+    ///
+    /// In integers throughout, because a rule asks about the last digits of a
+    /// number and those are the first a float loses.
+    fn operandValue(self: Operands, operand: Operand) ?u128 {
         return switch (operand) {
-            .n => self.n,
-            .i => @floatFromInt(self.i),
-            .v => @floatFromInt(self.v),
-            .w => @floatFromInt(self.w),
-            .f => @floatFromInt(self.f),
-            .t => @floatFromInt(self.t),
-            .e => @floatFromInt(self.e),
+            .n => if (self.t == 0) self.i else null,
+            .i => self.i,
+            .v => self.v,
+            .w => self.w,
+            .f => self.f,
+            .t => self.t,
+            .e => self.e,
         };
     }
 };
@@ -406,45 +409,20 @@ fn matches(condition: Condition, operands: Operands) bool {
 }
 
 /// Whether one relation holds, such as `n % 10 = 2..4`.
-fn relationHolds(relation: Relation, operands: Operands) bool {
-    var x = operands.operandValue(relation.operand);
-    if (relation.modulus != 0) {
-        // CLDR's `mod` is a remainder that keeps the sign of the dividend, but
-        // every operand here is non-negative, so it is the ordinary one.
-        x = @mod(x, @as(f64, @floatFromInt(relation.modulus)));
-    }
-
-    var found = false;
-    for (relation.ranges) |range| {
-        if (inRange(x, range)) {
-            found = true;
-            break;
-        }
-    }
-    return found != relation.negated;
-}
-
-/// Whether `x` is one of the integers a range covers.
 ///
-/// The integrality test is not an optimization, it is the rule: CLDR ranges
-/// enumerate integers, so `n = 0..1` is true of 0, 1 and `1.0`, and false of
-/// `0.5`. Without it every language whose `one` is written as a range would
-/// claim the halves between.
-fn inRange(x: f64, range: Range) bool {
-    // Not finite, not whole, or negative: no range covers it. `n` is an
-    // absolute value so the sign test is belt and braces, but the operands can
-    // be reached from arbitrary text and this is cheaper than being sure.
-    if (!std.math.isFinite(x)) return false;
-    if (x != @floor(x)) return false;
-    if (x < 0) return false;
-    // Strictly less than 2^64, not "not greater than the largest u64": the
-    // largest u64 does not survive the trip through `f64` -- it rounds up to
-    // 2^64 exactly -- so comparing against it lets 2^64 through, and
-    // `@intFromFloat` on that is a panic rather than an error. A fuzz target
-    // found this.
-    if (x >= 18446744073709551616.0) return false;
-    const integer: u64 = @intFromFloat(x);
-    return integer >= range.low and integer <= range.high;
+/// CLDR ranges enumerate integers, so `n = 0..1` is true of 0, 1 and `1.0`,
+/// and false of `0.5`. Without that every language whose `one` is written as a
+/// range would claim the halves between.
+fn relationHolds(relation: Relation, operands: Operands) bool {
+    // A number that is not whole has no whole remainder either, so it is in
+    // no range whatever the modulus.
+    var x = operands.operandValue(relation.operand) orelse return relation.negated;
+    if (relation.modulus != 0) x %= relation.modulus;
+
+    const found = for (relation.ranges) |range| {
+        if (x >= range.low and x <= range.high) break true;
+    } else false;
+    return found != relation.negated;
 }
 
 // -- tests -------------------------------------------------------------------
@@ -508,19 +486,23 @@ test "the sign is dropped and grouping separators are ignored" {
     try testing.expectEqual(@as(u64, 1234), grouped.i);
 }
 
-test "a range refuses what cannot be an integer in it" {
-    try testing.expect(!inRange(std.math.nan(f64), .{ .low = 0, .high = 1 }));
-    try testing.expect(!inRange(std.math.inf(f64), .{ .low = 0, .high = 1 }));
-    try testing.expect(!inRange(-1, .{ .low = 0, .high = 1 }));
-    // 2^64 exactly, which is what the largest u64 becomes as an f64.
-    try testing.expect(!inRange(18446744073709551616.0, .{ .low = 0, .high = 1 }));
+test "a range covers integers only" {
+    const relation: Relation = .{ .operand = .n, .ranges = &.{.{ .low = 0, .high = 1 }} };
+    try testing.expect(relationHolds(relation, .fromDecimal("0")));
+    try testing.expect(relationHolds(relation, .fromDecimal("1")));
+    try testing.expect(relationHolds(relation, .fromDecimal("1.0")));
+    try testing.expect(!relationHolds(relation, .fromDecimal("0.5")));
+    try testing.expect(!relationHolds(relation, .fromDecimal("2")));
 }
 
-test "a range covers integers only" {
-    try testing.expect(inRange(0, .{ .low = 0, .high = 1 }));
-    try testing.expect(inRange(1, .{ .low = 0, .high = 1 }));
-    try testing.expect(!inRange(0.5, .{ .low = 0, .high = 1 }));
-    try testing.expect(!inRange(2, .{ .low = 0, .high = 1 }));
+test "the last digits of a large number decide its category" {
+    // Past 2^53 a float would round each of these to a neighbor, and past
+    // 2^64 they would not fit a `u64`.
+    const ru = try Locale.parse("ru");
+    try testing.expectEqual(Category.one, select(&ru, .cardinal, .fromDecimal("9007199254741001")));
+    try testing.expectEqual(Category.few, select(&ru, .cardinal, .fromDecimal("9007199254740993")));
+    try testing.expectEqual(Category.many, select(&ru, .cardinal, .fromDecimal("9007199254740995")));
+    try testing.expectEqual(Category.one, select(&ru, .cardinal, .fromDecimal("100000000000000000000000000000000000001")));
 }
 
 test "English cardinal: one is exactly one, undecorated" {

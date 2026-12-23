@@ -86,7 +86,7 @@ pub fn number(call: Call) Value {
         // A moment as a number is its timestamp, which is what the reference
         // does and is occasionally what a translator wants to select on.
         .datetime => |d| .{ .number = .{
-            .value = @floatFromInt(@divFloor(d.epoch_ms, std.time.ms_per_s)),
+            .value = .{ .int = @divFloor(d.epoch_ms, std.time.ms_per_s) },
             .options = (number_format.Options{}).override(options),
         } },
         .string => {
@@ -111,8 +111,8 @@ test number {
     // `$m` arrives without grouping, and a call may ask for it back: an
     // option set to its default is still set.
     const args: Args = &.{
-        .{ .name = "n", .value = .num(1234.56789) },
-        .{ .name = "m", .value = .{ .number = .{ .value = 1234.5, .options = .{ .use_grouping = false } } } },
+        .{ .name = "n", .value = .float(1234.56789) },
+        .{ .name = "m", .value = .{ .number = .{ .value = .{ .float = 1234.5 }, .options = .{ .use_grouping = false } } } },
     };
     for ([_]struct { []const u8, []const u8 }{
         .{ "plain", "1,234.568" },
@@ -178,7 +178,10 @@ pub fn datetime(call: Call) Value {
         // A bare number is seconds since the epoch, matching the reference,
         // which takes the JavaScript convention of a numeric timestamp.
         .number => |n| .{ .datetime = .{
-            .epoch_ms = epochMilliFromSeconds(n.value),
+            .epoch_ms = switch (n.value) {
+                .int => |seconds| std.math.lossyCast(i64, seconds *| std.time.ms_per_s),
+                .float => |seconds| epochMilliFromSeconds(seconds),
+            },
             .options = options,
         } },
         .string => {
@@ -203,7 +206,7 @@ test datetime {
 
     // ...or a bare number, which is seconds since the epoch.
     const from_number = (try bundle.format(std.testing.allocator, "m", &.{
-        .{ .name = "t", .value = .num(0) },
+        .{ .name = "t", .value = .int(0) },
     }, null)).?;
     defer std.testing.allocator.free(from_number);
     try std.testing.expectEqualStrings("1970-01-01", from_number);

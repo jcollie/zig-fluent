@@ -325,6 +325,27 @@ static void test_categories(void)
 		fluent_bundle_free(bundle);
 		return;
 	}
+	check(fluent_args_set_int64(args, "n", INT64_MIN), "n = INT64_MIN");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
+		   "-9,223,372,036,854,775,808", "the smallest int64_t, exactly");
+	check(fluent_args_set_uint64(args, "n", UINT64_MAX), "n = UINT64_MAX");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
+		   "18,446,744,073,709,551,615",
+		   "the largest uint64_t, exactly");
+
+	fluent_number_options options;
+	fluent_number_options_init(&options, sizeof options);
+	options.use_grouping = false;
+	check(fluent_args_set_int64_with(args, "n", INT64_C(9007199254740993),
+					 &options),
+	      "n = 2^53 + 1, ungrouped");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
+		   "9007199254740993", "an int64_t with options");
+	check(fluent_args_set_uint64_with(args, "n", UINT64_MAX, &options),
+	      "n = UINT64_MAX, ungrouped");
+	check_text(fluent_bundle_format(bundle, "plain", args, NULL),
+		   "18446744073709551615", "a uint64_t with options");
+
 	check(fluent_args_set_number(args, "n", 1234.5), "n = 1234.5");
 	check_text(fluent_bundle_format(bundle, "plain", args, NULL), "1,234.5",
 		   "English punctuation");

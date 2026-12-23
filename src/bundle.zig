@@ -13,7 +13,7 @@
 //! try bundle.addResource(@embedFile("en.ftl"), .{}, null);
 //!
 //! const text = try bundle.format(gpa, "unread", &.{
-//!     .{ .name = "count", .value = .num(3) },
+//!     .{ .name = "count", .value = .int(3) },
 //! }, null) orelse return error.NoSuchMessage;
 //! defer gpa.free(text);
 //! ```
@@ -185,10 +185,10 @@ pub const Call = struct {
             .bundle = &bundle,
             .errors = null,
             .name = "NUMBER",
-            .positional = &.{.num(3)},
+            .positional = &.{.int(3)},
             .named = &.{},
         };
-        try std.testing.expectEqual(@as(f64, 3), call.first().number.value);
+        try std.testing.expectEqual(@as(i128, 3), call.first().number.value.int);
 
         // Given nothing, a fallback labelled with the call's own name.
         const empty: Call = .{ .arena = arena.allocator(), .gpa = std.testing.allocator, .bundle = &bundle, .errors = null, .name = "NUMBER", .positional = &.{}, .named = &.{} };
@@ -219,11 +219,13 @@ pub const Call = struct {
         try std.testing.expectEqual(@as(?Value, null), call.option("absent"));
     }
 
-    /// A named option as a number, when it is one.
+    /// A named option as a number, when it is one. A float even if it was
+    /// written as an integer, which is precise enough for an option; `option`
+    /// has the exact value.
     pub fn numberOption(self: Call, name: []const u8) ?f64 {
         const v = self.option(name) orelse return null;
         return switch (v) {
-            .number => |n| n.value,
+            .number => |n| n.value.toFloat(),
             else => null,
         };
     }
@@ -234,7 +236,7 @@ pub const Call = struct {
         // Reached through a real call, which is how an option usually
         // arrives: a translator wrote it.
         const text = (try bundle.format(std.testing.allocator, "m", &.{
-            .{ .name = "n", .value = .num(1.23456) },
+            .{ .name = "n", .value = .float(1.23456) },
         }, null)).?;
         defer std.testing.allocator.free(text);
         try std.testing.expectEqualStrings("1.23", text);
@@ -270,7 +272,7 @@ pub const Call = struct {
         var bundle = try testBundle("m = { NUMBER($n, useGrouping: \"false\") }\n");
         defer bundle.deinit();
         const text = (try bundle.format(std.testing.allocator, "m", &.{
-            .{ .name = "n", .value = .num(1234) },
+            .{ .name = "n", .value = .int(1234) },
         }, null)).?;
         defer std.testing.allocator.free(text);
         try std.testing.expectEqualStrings("1234", text);
@@ -756,13 +758,13 @@ pub const Bundle = struct {
         , .{}, null);
 
         const one = (try bundle.format(std.testing.allocator, "unread", &.{
-            .{ .name = "count", .value = .num(1) },
+            .{ .name = "count", .value = .int(1) },
         }, null)).?;
         defer std.testing.allocator.free(one);
         try std.testing.expectEqualStrings("One unread message", one);
 
         const many = (try bundle.format(std.testing.allocator, "unread", &.{
-            .{ .name = "count", .value = .num(5) },
+            .{ .name = "count", .value = .int(5) },
         }, null)).?;
         defer std.testing.allocator.free(many);
         try std.testing.expectEqualStrings("5 unread messages", many);

@@ -115,7 +115,7 @@ for (translations) |t| {
 
 const args: fluent.Args = &.{
     .{ .name = "userName", .value = .{ .string = "Ada" } },
-    .{ .name = "photoCount", .value = .num(3) },
+    .{ .name = "photoCount", .value = .int(3) },
     .{ .name = "userGender", .value = .{ .string = "female" } },
 };
 
@@ -137,8 +137,10 @@ With a count of 5, the Polish becomes *5 nowych zdjęć*. With 22 it goes back t
 *22 nowe zdjęcia*. With 1.5 it is *1,5 nowego zdjęcia*, with the decimal comma
 Polish uses. The calling code doesn't change for any of them.
 
-A number goes in as `.num(3.5)` from a float, or `.int(count)` from an integer
-of any type, and a moment as `.time(epoch_ms)`.
+A number goes in as `.float(3.5)` or `.int(count)`, and a moment as
+`.time(epoch_ms)`. A translation treats both kinds of number alike, but an
+integer is kept exactly, up to 128 bits, where a float starts to lose digits
+past 2^53.
 
 The output above has been cleaned up slightly. By default each value passed in
 is wrapped in Unicode isolation marks (U+2068 and U+2069), so a right-to-left
@@ -220,7 +222,7 @@ fluent_bundle_add_resource(bundle, ftl, ftl_len, NULL);
 
 fluent_args *args = fluent_args_new();
 fluent_args_set_string(args, "userName", "Ada", 3);
-fluent_args_set_number(args, "photoCount", 3);
+fluent_args_set_int64(args, "photoCount", 3);
 fluent_args_set_string(args, "userGender", "female", 6);
 
 char *text = fluent_bundle_format(bundle, "shared-photos", args, NULL);

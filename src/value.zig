@@ -38,42 +38,44 @@ pub const Value = union(enum) {
     /// The text here is the label, without the braces.
     none: []const u8,
 
-    /// A number with no formatting options of its own. `int` takes an
-    /// integer instead, with no conversion to write at the call site.
-    pub fn num(value: f64) Value {
-        return .{ .number = .{ .value = value } };
+    /// A number from a float, with no formatting options of its own. `int`
+    /// takes an integer instead, and keeps it exact.
+    pub fn float(value: f64) Value {
+        return .{ .number = .{ .value = .{ .float = value } } };
     }
 
-    test num {
-        const three = Value.num(3);
-        try testing.expectEqual(@as(f64, 3), three.number.value);
+    test float {
+        const half = Value.float(3.5);
+        try testing.expectEqual(@as(f64, 3.5), half.number.value.float);
         // No options, so the bundle's locale decides everything about how it
         // is written.
-        try testing.expectEqual(@as(?u8, null), three.number.options.maximum_fraction_digits);
+        try testing.expectEqual(@as(?u8, null), half.number.options.maximum_fraction_digits);
     }
 
-    /// A number from an integer of any type: `.int(exit_code)` rather than
-    /// `.num(@floatFromInt(exit_code))`.
-    ///
-    /// Fluent's numbers are doubles, as they are in every implementation, so
-    /// an integer beyond 2^53 in magnitude is rounded to the nearest one a
-    /// double can hold. Counts, sizes and exit codes are nowhere near it.
+    /// Deprecated: use `float`, or `int` for an integer.
+    pub const num = float;
+
+    /// A number from an integer of any type up to 128 bits signed, kept
+    /// exactly: it is never rounded to what a float can hold.
     pub fn int(value: anytype) Value {
-        return switch (@typeInfo(@TypeOf(value))) {
-            .int, .comptime_int => .{ .number = .{ .value = @floatFromInt(value) } },
-            else => @compileError("Value.int takes an integer, not " ++ @typeName(@TypeOf(value)) ++ "; use Value.num for a float"),
-        };
+        const T = @TypeOf(value);
+        switch (@typeInfo(T)) {
+            .comptime_int => {},
+            .int => |info| if (info.bits > @as(u16, if (info.signedness == .signed) 128 else 127))
+                @compileError("Value.int holds an i128, which " ++ @typeName(T) ++ " does not fit; cast it first, or use Value.float to round it"),
+            else => @compileError("Value.int takes an integer, not " ++ @typeName(T) ++ "; use Value.float for a float"),
+        }
+        return .{ .number = .{ .value = .{ .int = value } } };
     }
 
     test int {
-        try testing.expectEqual(@as(f64, 3), Value.int(@as(usize, 3)).number.value);
-        try testing.expectEqual(@as(f64, -7), Value.int(@as(i64, -7)).number.value);
-        try testing.expectEqual(@as(f64, 255), Value.int(@as(u8, 255)).number.value);
-        try testing.expectEqual(@as(f64, 42), Value.int(42).number.value);
-        // The largest integer a double holds exactly, and one past it, which
-        // rounds.
-        try testing.expectEqual(@as(f64, 9007199254740992), Value.int(@as(i64, 1 << 53)).number.value);
-        try testing.expectEqual(@as(f64, 9007199254740992), Value.int(@as(i64, (1 << 53) + 1)).number.value);
+        try testing.expectEqual(@as(i128, 3), Value.int(@as(usize, 3)).number.value.int);
+        try testing.expectEqual(@as(i128, -7), Value.int(@as(i64, -7)).number.value.int);
+        try testing.expectEqual(@as(i128, 42), Value.int(42).number.value.int);
+        // One past the largest run of integers a float holds exactly, and the
+        // largest a `u64` holds.
+        try testing.expectEqual(@as(i128, 9007199254740993), Value.int(@as(i64, (1 << 53) + 1)).number.value.int);
+        try testing.expectEqual(@as(i128, 18446744073709551615), Value.int(@as(u64, std.math.maxInt(u64))).number.value.int);
     }
 
     /// A moment, as milliseconds since the Unix epoch.
@@ -88,8 +90,54 @@ pub const Value = union(enum) {
     }
 };
 
+/// The number inside a `Number`: an integer or a float, whichever it was given
+/// as.
+///
+/// A translation cannot tell the two apart. Fluent's syntax has one kind of
+/// number, and `3` is written, selected on and pluralized the same way from
+/// either. What differs is precision: a float holds every integer only up to
+/// 2^53, and an identifier, a nanosecond timestamp or a large measurement past
+/// that would be shown with digits it never had.
+pub const Numeric = union(enum) {
+    int: i128,
+    float: f64,
+
+    /// The nearest float, for arithmetic that can afford the rounding.
+    pub fn toFloat(self: Numeric) f64 {
+        return switch (self) {
+            .int => |n| @floatFromInt(n),
+            .float => |n| n,
+        };
+    }
+
+    test toFloat {
+        try testing.expectEqual(@as(f64, 3), (Numeric{ .int = 3 }).toFloat());
+        try testing.expectEqual(@as(f64, 3.5), (Numeric{ .float = 3.5 }).toFloat());
+        try testing.expectEqual(@as(f64, 9007199254740992), (Numeric{ .int = 9007199254740993 }).toFloat());
+    }
+
+    /// Write the number with `formatter`.
+    pub fn write(self: Numeric, formatter: number_format.Formatter, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        return switch (self) {
+            .int => |n| formatter.formatInt(n, w),
+            .float => |n| formatter.format(n, w),
+        };
+    }
+
+    test write {
+        var buffer: [64]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        try (Numeric{ .int = 9007199254740993 }).write(.{}, &w);
+        try testing.expectEqualStrings("9,007,199,254,740,993", w.buffered());
+
+        w = std.Io.Writer.fixed(&buffer);
+        try (Numeric{ .float = 1234.5 }).write(.{}, &w);
+        try testing.expectEqualStrings("1,234.5", w.buffered());
+    }
+};
+
 pub const Number = struct {
-    value: f64,
+    value: Numeric,
     options: number_format.Options = .{},
     /// Whether a select expression on this number counts it or ranks it.
     ///
@@ -138,10 +186,10 @@ pub fn find(args: Args, name: []const u8) ?Value {
 
 test find {
     const args: Args = &.{
-        .{ .name = "count", .value = .num(3) },
+        .{ .name = "count", .value = .int(3) },
         .{ .name = "user", .value = .{ .string = "Ada" } },
     };
-    try testing.expectEqual(@as(f64, 3), find(args, "count").?.number.value);
+    try testing.expectEqual(@as(i128, 3), find(args, "count").?.number.value.int);
     try testing.expectEqualStrings("Ada", find(args, "user").?.string);
     try testing.expectEqual(@as(?Value, null), find(args, "missing"));
 }
@@ -152,7 +200,7 @@ const testing = std.testing;
 
 test "a number keeps the options it was built with" {
     const value: Value = .{ .number = .{
-        .value = 12.5,
+        .value = .{ .float = 12.5 },
         .options = .{ .style = .currency, .currency = "EUR" },
     } };
     try testing.expectEqual(number_format.Style.currency, value.number.options.style);

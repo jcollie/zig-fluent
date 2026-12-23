@@ -91,13 +91,13 @@ test "English plurals" {
     defer bundle.deinit();
 
     try expectMessage(&bundle, "unread", &.{
-        .{ .name = "count", .value = .num(1) },
+        .{ .name = "count", .value = .int(1) },
     }, "One unread message");
     try expectMessage(&bundle, "unread", &.{
-        .{ .name = "count", .value = .num(0) },
+        .{ .name = "count", .value = .int(0) },
     }, "0 unread messages");
     try expectMessage(&bundle, "unread", &.{
-        .{ .name = "count", .value = .num(5) },
+        .{ .name = "count", .value = .int(5) },
     }, "5 unread messages");
 }
 
@@ -113,12 +113,12 @@ test "Russian plurals, where one and few and many all differ" {
     );
     defer bundle.deinit();
 
-    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .num(1) }}, "1 файл");
-    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .num(2) }}, "2 файла");
-    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .num(5) }}, "5 файлов");
+    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .int(1) }}, "1 файл");
+    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .int(2) }}, "2 файла");
+    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .int(5) }}, "5 файлов");
     // 11 is `many` in Russian even though 21 is `one`.
-    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .num(11) }}, "11 файлов");
-    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .num(21) }}, "21 файл");
+    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .int(11) }}, "11 файлов");
+    try expectMessage(&bundle, "files", &.{.{ .name = "n", .value = .int(21) }}, "21 файл");
 }
 
 test "an exact number matches before its plural category does" {
@@ -133,9 +133,9 @@ test "an exact number matches before its plural category does" {
     );
     defer bundle.deinit();
 
-    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .num(0) }}, "none at all");
-    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .num(1) }}, "just one");
-    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .num(7) }}, "7 of them");
+    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .int(0) }}, "none at all");
+    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .int(1) }}, "just one");
+    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .int(7) }}, "7 of them");
 }
 
 test "selecting on a string, which is how gender is handled" {
@@ -265,7 +265,7 @@ test "attributes are formatted by name" {
 test "numbers are formatted for the locale" {
     var english = try bundleFor("en", "m = { $n }\n");
     defer english.deinit();
-    try expectMessage(&english, "m", &.{.{ .name = "n", .value = .num(1234.5) }}, "1,234.5");
+    try expectMessage(&english, "m", &.{.{ .name = "n", .value = .float(1234.5) }}, "1,234.5");
 }
 
 test "NUMBER passes the translator's options through" {
@@ -277,7 +277,7 @@ test "NUMBER passes the translator's options through" {
     );
     defer bundle.deinit();
 
-    const args: fluent.Args = &.{.{ .name = "v", .value = .num(1234.56789) }};
+    const args: fluent.Args = &.{.{ .name = "v", .value = .float(1234.56789) }};
     try expectMessage(&bundle, "pi", args, "1,234.57");
     try expectMessage(&bundle, "padded", args, "1,234.5679");
     try expectMessage(&bundle, "plain", args, "1234.568");
@@ -301,7 +301,44 @@ test "the digits shown decide the plural category" {
         \\
     );
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1) }}, "things");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .int(1) }}, "things");
+}
+
+test "an integer too large for a float stays exact" {
+    var bundle = try bundleFor("ru",
+        \\literal = { NUMBER(9007199254740993, useGrouping: "false") }
+        \\exact =
+        \\    { $n ->
+        \\        [9007199254740992] a neighbor
+        \\        [9007199254740993.0] itself
+        \\       *[other] neither
+        \\    }
+        \\plural =
+        \\    { $n ->
+        \\        [one] one
+        \\        [few] few
+        \\       *[many] many
+        \\    }
+        \\
+    );
+    defer bundle.deinit();
+    try expectMessage(&bundle, "literal", &.{}, "9007199254740993");
+    try expectMessage(&bundle, "exact", &.{.{ .name = "n", .value = .int(9007199254740993) }}, "itself");
+    // As a float it would round to ...1000, which is `many`.
+    try expectMessage(&bundle, "plural", &.{.{ .name = "n", .value = .int(9007199254741001) }}, "one");
+}
+
+test "a float matches the key that rounds to it" {
+    var bundle = try bundleFor("en",
+        \\m =
+        \\    { $n ->
+        \\        [100000000000000000000000] matched
+        \\       *[other] missed
+        \\    }
+        \\
+    );
+    defer bundle.deinit();
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .float(1e23) }}, "matched");
 }
 
 test "a string literal may be used to control whitespace" {
@@ -504,11 +541,11 @@ test "a nested select expression" {
     defer bundle.deinit();
 
     try expectMessage(&bundle, "shared", &.{
-        .{ .name = "count", .value = .num(1) },
+        .{ .name = "count", .value = .int(1) },
         .{ .name = "gender", .value = .{ .string = "female" } },
     }, "She shared a photo");
     try expectMessage(&bundle, "shared", &.{
-        .{ .name = "count", .value = .num(3) },
+        .{ .name = "count", .value = .int(3) },
         .{ .name = "gender", .value = .{ .string = "male" } },
     }, "They shared 3 photos");
 }
@@ -521,39 +558,39 @@ test "a nested select expression" {
 test "German swaps the decimal separator and the group separator" {
     var bundle = try bundleFor("de", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1234.5) }}, "1.234,5");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .float(1234.5) }}, "1.234,5");
 }
 
 test "Indian grouping is three digits and then two" {
     var bundle = try bundleFor("hi", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1234567) }}, "12,34,567");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .int(1234567) }}, "12,34,567");
 }
 
 test "Polish does not group four-digit numbers" {
     var bundle = try bundleFor("pl", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1000) }}, "1000");
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(10000) }}, "10\u{00A0}000");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .int(1000) }}, "1000");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .int(10000) }}, "10\u{00A0}000");
 }
 
 test "Egyptian Arabic writes its own digits" {
     var bundle = try bundleFor("ar-EG", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1234.5) }}, "١٬٢٣٤٫٥");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .float(1234.5) }}, "١٬٢٣٤٫٥");
 }
 
 test "a locale CLDR does not know falls back to its language" {
     // No data for de-XX, so it gets de's.
     var bundle = try bundleFor("de-XX", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1234.5) }}, "1.234,5");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .float(1234.5) }}, "1.234,5");
 }
 
 test "a locale CLDR does not know at all keeps the root defaults" {
     var bundle = try bundleFor("zxx", "m = { $n }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .num(1234.5) }}, "1,234.5");
+    try expectMessage(&bundle, "m", &.{.{ .name = "n", .value = .float(1234.5) }}, "1,234.5");
 }
 
 // -- locale-sensitive date formatting -----------------------------------------
@@ -706,7 +743,7 @@ test "a moment before the epoch formats like any other" {
 test "a number passed to DATETIME is seconds since the epoch" {
     var bundle = try bundleFor("en", "d = { DATETIME($t, dateStyle: \"short\") }\n");
     defer bundle.deinit();
-    try expectMessage(&bundle, "d", &.{.{ .name = "t", .value = .num(0) }}, "1/1/70");
+    try expectMessage(&bundle, "d", &.{.{ .name = "t", .value = .int(0) }}, "1/1/70");
 }
 
 test "DATETIME refuses text and says so" {
@@ -742,20 +779,20 @@ test "a number may be ranked rather than counted" {
     );
     defer bundle.deinit();
 
-    for ([_]struct { f64, []const u8 }{
+    for ([_]struct { i64, []const u8 }{
         .{ 1, "1st" },   .{ 2, "2nd" },   .{ 3, "3rd" },
         .{ 4, "4th" },   .{ 11, "11th" }, .{ 21, "21st" },
         .{ 22, "22nd" }, .{ 13, "13th" },
     }) |case| {
         const n, const expected = case;
         try expectMessage(&bundle, "place", &.{
-            .{ .name = "n", .value = .{ .number = .{ .value = n, .plural_kind = .ordinal } } },
+            .{ .name = "n", .value = .{ .number = .{ .value = .{ .int = n }, .plural_kind = .ordinal } } },
         }, expected);
     }
 
     // The same message with a cardinal number counts instead, and English
     // cardinals only ever say `one` or `other`.
-    try expectMessage(&bundle, "place", &.{.{ .name = "n", .value = .num(3) }}, "3th");
+    try expectMessage(&bundle, "place", &.{.{ .name = "n", .value = .int(3) }}, "3th");
 }
 
 test "a year is written within its era, never as a negative number" {
@@ -823,7 +860,7 @@ test "the formatting locale can differ from the message locale" {
 
     // German punctuation...
     try expectMessage(&bundle, "size", &.{
-        .{ .name = "n", .value = .num(12345.678) },
+        .{ .name = "n", .value = .float(12345.678) },
     }, "12.345,7 GB");
     // ...British field order...
     try expectMessage(&bundle, "when", &.{
@@ -834,8 +871,8 @@ test "the formatting locale can differ from the message locale" {
     // `[one]` and `[few]` are keys the translator wrote in the language of the
     // text; choosing among them by the reader's number-formatting preference
     // would select variants the translation does not have.
-    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .num(1) }}, "One photo");
-    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .num(3) }}, "3 photos");
+    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .int(1) }}, "One photo");
+    try expectMessage(&bundle, "count", &.{.{ .name = "n", .value = .int(3) }}, "3 photos");
     try testing.expectEqualStrings("en", bundle.locale.tag());
 }
 

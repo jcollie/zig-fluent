@@ -72,6 +72,7 @@ const value_mod = @import("value.zig");
 /// number, a moment, or a fallback for something that could not be resolved.
 pub const Value = value_mod.Value;
 pub const Number = value_mod.Number;
+pub const Numeric = value_mod.Numeric;
 pub const DateTime = value_mod.DateTime;
 
 /// One named value passed to a message.

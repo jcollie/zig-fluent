@@ -195,7 +195,8 @@ pub const Formatter = struct {
     /// A fuzz target found this the hard way, against a 64-entry array.
     const max_digits = 512;
 
-    /// Write `value` as this locale writes numbers.
+    /// Write `value` as this locale writes numbers. `formatInt` is the same
+    /// for an integer, without rounding it to a float first.
     pub fn format(self: Formatter, value: f64, w: *std.Io.Writer) std.Io.Writer.Error!void {
         if (std.math.isNan(value)) {
             try w.writeAll(self.symbols.nan);
@@ -208,25 +209,14 @@ pub const Formatter = struct {
         var magnitude = @abs(value);
         if (self.options.style == .percent) magnitude *= 100;
 
-        // A pattern with no negative form of its own means "the positive one
-        // with a minus sign in front", which is what CLDR says such a pattern
-        // means. A pattern that does have one has already put the sign
-        // wherever the locale puts it -- in brackets, or after the amount.
-        if (negative and !self.hasNegativePattern()) try w.writeAll(self.symbols.minus_sign);
-        try self.writeAffix(w, self.prefix(negative));
+        try self.writeOpening(w, negative);
 
         if (std.math.isInf(magnitude)) {
             try w.writeAll(self.symbols.infinity);
         } else {
             var integer_buffer: [max_digits]u8 = undefined;
             var fraction_buffer: [max_digits]u8 = undefined;
-            const parts = self.round(magnitude, &integer_buffer, &fraction_buffer);
-
-            try self.writeInteger(w, parts.integer);
-            if (parts.fraction.len != 0) {
-                try w.writeAll(self.symbols.decimal);
-                try self.writeDigits(w, parts.fraction);
-            }
+            try self.writeParts(w, self.round(magnitude, &integer_buffer, &fraction_buffer));
         }
 
         try self.writeAffix(w, self.suffix(negative));
@@ -249,6 +239,66 @@ pub const Formatter = struct {
         w = std.Io.Writer.fixed(&buffer);
         try (Formatter{ .options = .{ .maximum_fraction_digits = 2 } }).format(1.23456, &w);
         try testing.expectEqualStrings("1.23", w.buffered());
+    }
+
+    /// Write an integer as this locale writes numbers, exactly: every digit
+    /// of it is shown unless the options ask for fewer significant figures.
+    pub fn formatInt(self: Formatter, value: i128, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const negative = value < 0;
+
+        // The digits of the largest magnitude there is, and the two zeros
+        // that make a percentage of it.
+        var text_buffer: [41]u8 = undefined;
+        var text: []const u8 = std.fmt.bufPrint(&text_buffer, "{d}", .{@abs(value)}) catch unreachable;
+        // On the digits rather than the value, which has no room to spare.
+        if (self.options.style == .percent and value != 0) {
+            @memcpy(text_buffer[text.len..][0..2], "00");
+            text = text_buffer[0 .. text.len + 2];
+        }
+
+        var integer_buffer: [max_digits]u8 = undefined;
+        var fraction_buffer: [max_digits]u8 = undefined;
+
+        try self.writeOpening(w, negative);
+        try self.writeParts(w, self.roundInt(text, &integer_buffer, &fraction_buffer));
+        try self.writeAffix(w, self.suffix(negative));
+    }
+
+    test formatInt {
+        var buffer: [64]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+
+        // One more than a float can hold, which would come out as ...992.
+        try (Formatter{}).formatInt(9007199254740993, &w);
+        try testing.expectEqualStrings("9,007,199,254,740,993", w.buffered());
+
+        w = std.Io.Writer.fixed(&buffer);
+        try (Formatter{ .options = .{ .minimum_fraction_digits = 2 } }).formatInt(-3, &w);
+        try testing.expectEqualStrings("-3.00", w.buffered());
+
+        w = std.Io.Writer.fixed(&buffer);
+        try (Formatter{ .options = .{ .maximum_significant_digits = 2 } }).formatInt(1250, &w);
+        try testing.expectEqualStrings("1,300", w.buffered());
+    }
+
+    /// Write everything that goes before the digits, the sign included.
+    ///
+    /// A pattern with no negative form of its own means "the positive one with
+    /// a minus sign in front", which is what CLDR says such a pattern means. A
+    /// pattern that does have one has already put the sign wherever the locale
+    /// puts it -- in brackets, or after the amount.
+    fn writeOpening(self: Formatter, w: *std.Io.Writer, negative: bool) std.Io.Writer.Error!void {
+        if (negative and !self.hasNegativePattern()) try w.writeAll(self.symbols.minus_sign);
+        try self.writeAffix(w, self.prefix(negative));
+    }
+
+    /// Write rounded digits, grouped and in the locale's own numerals.
+    fn writeParts(self: Formatter, w: *std.Io.Writer, parts: Parts) std.Io.Writer.Error!void {
+        try self.writeInteger(w, parts.integer);
+        if (parts.fraction.len != 0) {
+            try w.writeAll(self.symbols.decimal);
+            try self.writeDigits(w, parts.fraction);
+        }
     }
 
     /// Whether the pattern says where a negative number's sign goes.
@@ -306,7 +356,6 @@ pub const Formatter = struct {
         fraction: []const u8,
     };
 
-    /// Round `magnitude` and return its digits, already padded to the minima.
     /// Round `magnitude` and return its digits, padded to the minima.
     fn round(
         self: Formatter,
@@ -320,6 +369,48 @@ pub const Formatter = struct {
             return self.roundSignificant(magnitude, integer_buffer, fraction_buffer);
         }
         return self.roundFractional(magnitude, integer_buffer, fraction_buffer);
+    }
+
+    /// `round` for an integer, given as its digits. It has no fraction to
+    /// round, so only a limit on significant figures can change them.
+    fn roundInt(self: Formatter, text: []const u8, integer_buffer: []u8, fraction_buffer: []u8) Parts {
+        const least = self.options.minimum_significant_digits;
+        const most = self.options.maximum_significant_digits;
+        if (least == null and most == null) {
+            const minimum, _ = self.fractionDigits();
+            @memset(fraction_buffer[0..minimum], '0');
+            return .{
+                .integer = self.padInteger(text, integer_buffer),
+                .fraction = fraction_buffer[0..minimum],
+            };
+        }
+
+        // The same bounds as `roundSignificant`, and for the same reasons.
+        const minimum: usize = @max(1, least orelse 1);
+        const maximum: usize = @min(max_precision, @max(minimum, most orelse 21));
+
+        // A digit more than `text`, for a carry out of the top: 99 to one
+        // figure is 100.
+        var digits: [max_digits]u8 = undefined;
+        digits[0] = '0';
+        @memcpy(digits[1..][0..text.len], text);
+        const all = digits[0 .. text.len + 1];
+        if (text.len > maximum) {
+            const round_up = text[maximum] >= '5';
+            @memset(all[maximum + 1 ..], '0');
+            if (round_up) {
+                var i = maximum;
+                while (all[i] == '9') : (i -= 1) all[i] = '0';
+                all[i] += 1;
+            }
+        }
+
+        const fraction_length = @min(minimum, max_precision) -| text.len;
+        @memset(fraction_buffer[0..fraction_length], '0');
+        return .{
+            .integer = self.padInteger(if (all[0] == '0') all[1..] else all, integer_buffer),
+            .fraction = fraction_buffer[0..fraction_length],
+        };
     }
 
     /// The default: round to a number of decimal places.
@@ -546,6 +637,47 @@ fn expectFormat(formatter: Formatter, value: f64, expected: []const u8) !void {
     var buffer: [256]u8 = undefined;
     var w = std.Io.Writer.fixed(&buffer);
     try formatter.format(value, &w);
+    try testing.expectEqualStrings(expected, w.buffered());
+}
+
+test "an integer is written as the float of the same value is" {
+    // Everything a float holds exactly must come out the same from either.
+    const values = [_]i128{ 0, 1, -1, 5, 9, 10, 99, 100, 995, 1000, 1250, -1250, 99999, 1234567, -1234567, 1 << 53 };
+    const digit_counts = [_]?u8{ null, 0, 1, 2, 3, 5, 21, 40 };
+    for (values) |value| for (std.enums.values(Style)) |style| {
+        for (digit_counts) |least| for (digit_counts) |most| {
+            for ([_]Options{
+                .{ .style = style, .minimum_significant_digits = least, .maximum_significant_digits = most },
+                .{ .style = style, .minimum_fraction_digits = least, .maximum_fraction_digits = most, .minimum_integer_digits = 3 },
+            }) |options| {
+                // A float percentage multiplies, which rounds past 2^53.
+                if (style == .percent and value == 1 << 53) continue;
+                const formatter: Formatter = .{ .options = options };
+                var expected: [256]u8 = undefined;
+                var w = std.Io.Writer.fixed(&expected);
+                try formatter.format(@floatFromInt(value), &w);
+                try expectFormatInt(formatter, value, w.buffered());
+            }
+        };
+    };
+}
+
+test "an integer keeps every digit" {
+    try expectFormatInt(.{}, std.math.maxInt(u64), "18,446,744,073,709,551,615");
+    try expectFormatInt(.{}, std.math.maxInt(i128), "170,141,183,460,469,231,731,687,303,715,884,105,727");
+    try expectFormatInt(.{}, std.math.minInt(i128), "-170,141,183,460,469,231,731,687,303,715,884,105,728");
+    try expectFormatInt(
+        .{ .pattern = .{ .positive_suffix = "%" }, .options = .{ .style = .percent, .use_grouping = false } },
+        std.math.minInt(i128),
+        "-17014118346046923173168730371588410572800%",
+    );
+}
+
+/// `expectFormat` for an integer.
+fn expectFormatInt(formatter: Formatter, value: i128, expected: []const u8) !void {
+    var buffer: [256]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try formatter.formatInt(value, &w);
     try testing.expectEqualStrings(expected, w.buffered());
 }
 

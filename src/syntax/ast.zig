@@ -288,6 +288,21 @@ pub const NumberLiteral = struct {
         try std.testing.expectEqual(@as(f64, -2.5), (NumberLiteral{ .value = "-2.500" }).toFloat());
     }
 
+    /// The value as an integer, exactly, or null if it is not a whole number
+    /// or is too large for an `i128`. `1.0` is whole.
+    pub fn toInt(self: NumberLiteral) ?i128 {
+        const dot = std.mem.findScalar(u8, self.value, '.') orelse self.value.len;
+        if (std.mem.findNone(u8, self.value[dot..], ".0") != null) return null;
+        return std.fmt.parseInt(i128, self.value[0..dot], 10) catch null;
+    }
+
+    test toInt {
+        try std.testing.expectEqual(@as(?i128, 9007199254740993), (NumberLiteral{ .value = "9007199254740993" }).toInt());
+        try std.testing.expectEqual(@as(?i128, -2), (NumberLiteral{ .value = "-2.00" }).toInt());
+        try std.testing.expectEqual(@as(?i128, null), (NumberLiteral{ .value = "2.50" }).toInt());
+        try std.testing.expectEqual(@as(?i128, null), (NumberLiteral{ .value = "999999999999999999999999999999999999999999" }).toInt());
+    }
+
     /// How many digits were written after the decimal point, capped at 100:
     /// ECMA-402's limit on a fraction digit count, and the same cap
     /// `NUMBER()` puts on one written as an option. A translation may write

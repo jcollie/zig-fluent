@@ -303,7 +303,7 @@ const Runner = struct {
             if (given == .map) for (given.map) |pair| {
                 try args.append(self.gpa, .{ .name = pair.key, .value = switch (pair.value) {
                     .string => |s| .{ .string = s },
-                    .number => |n| .num(n),
+                    .number => |n| .float(n),
                     else => {
                         self.fail(scope, "{s}: argument {s} is not a string or a number", .{ id, pair.key });
                         return;
@@ -589,7 +589,9 @@ fn customFunction(name: []const u8) ?fluent.Function {
             var out: std.Io.Writer.Allocating = .init(call.arena);
             for (call.positional) |value| switch (value) {
                 .string => |s| out.writer.writeAll(s) catch return .{ .none = "CONCAT()" },
-                .number => |n| out.writer.print("{d}", .{n.value}) catch return .{ .none = "CONCAT()" },
+                .number => |n| switch (n.value) {
+                    inline else => |v| out.writer.print("{d}", .{v}) catch return .{ .none = "CONCAT()" },
+                },
                 else => {},
             };
             return .{ .string = out.written() };
@@ -600,10 +602,10 @@ fn customFunction(name: []const u8) ?fluent.Function {
         fn sum(call: fluent.Call) fluent.Value {
             var total: f64 = 0;
             for (call.positional) |value| switch (value) {
-                .number => |n| total += n.value,
+                .number => |n| total += n.value.toFloat(),
                 else => return .{ .none = "SUM()" },
             };
-            return .num(total);
+            return .float(total);
         }
 
         /// The first argument, unchanged.

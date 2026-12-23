@@ -363,7 +363,7 @@ public final class FluentArgs {
 
 	@discardableResult
 	public func set(_ name: String, to value: Int) -> Bool {
-		set(name, to: Double(value))
+		name.withCString { fluent_args_set_int64(handle, $0, Int64(value)) }
 	}
 
 	/// A number written the way `options` asks, which a translation's own

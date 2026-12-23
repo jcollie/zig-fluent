@@ -14,7 +14,7 @@
  *     fluent_bundle_add_resource(bundle, ftl, ftl_len, NULL);
  *
  *     fluent_args *args = fluent_args_new();
- *     fluent_args_set_number(args, "count", 5);
+ *     fluent_args_set_int64(args, "count", 5);
  *
  *     char *text = fluent_bundle_format(bundle, "unread", args, NULL);
  *     puts(text);
@@ -547,7 +547,7 @@ void fluent_args_clear(fluent_args *args);
 size_t fluent_args_len(const fluent_args *args);
 
 /*
- * Each of these returns false if memory ran out, and the two taking options
+ * Each of these returns false if memory ran out, and the ones taking options
  * also if the options were not initialized by the matching `_init` function
  * -- a `size` smaller than any version of the struct -- or set a member this
  * version of the library does not have.
@@ -557,6 +557,20 @@ bool fluent_args_set_string(fluent_args *args, const char *name,
 bool fluent_args_set_number(fluent_args *args, const char *name, double value);
 bool fluent_args_set_number_with(fluent_args *args, const char *name,
 				 double value,
+				 const fluent_number_options *options);
+/*
+ * A number that is an integer, kept exactly. A `double` holds every integer
+ * only up to 2^53, so a larger one given to `fluent_args_set_number` may be
+ * shown with its last digits changed. A translation sees no other difference.
+ */
+bool fluent_args_set_int64(fluent_args *args, const char *name, int64_t value);
+bool fluent_args_set_int64_with(fluent_args *args, const char *name,
+				int64_t value,
+				const fluent_number_options *options);
+bool fluent_args_set_uint64(fluent_args *args, const char *name,
+			    uint64_t value);
+bool fluent_args_set_uint64_with(fluent_args *args, const char *name,
+				 uint64_t value,
 				 const fluent_number_options *options);
 /* A moment, as milliseconds since 1970-01-01T00:00:00Z. Negative is fine. */
 bool fluent_args_set_datetime(fluent_args *args, const char *name,
