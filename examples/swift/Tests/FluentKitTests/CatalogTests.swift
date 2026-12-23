@@ -329,6 +329,60 @@ final class CatalogTests: XCTestCase {
 		XCTAssertEqual(bundle.format("n", args: args)?.hasPrefix("3.14"), true)
 	}
 
+	/// A `Decimal` reaches the message with every digit it has, in either
+	/// direction from the point, and with its options.
+	func testADecimalIsExact() throws {
+		let bundle = try plainBundle("""
+			n = { $n }
+			tenth = { $n ->
+			    [0.1] a tenth
+			   *[other] something else
+			}
+			""")
+		let args = try XCTUnwrap(FluentArgs())
+
+		XCTAssertTrue(args.set("n", to: try XCTUnwrap(Decimal(string: "-1234.5"))))
+		XCTAssertEqual(bundle.format("n", args: args), "-1,234.5")
+		XCTAssertTrue(args.set("n", to: try XCTUnwrap(Decimal(string: "0.1"))))
+		XCTAssertEqual(bundle.format("tenth", args: args), "a tenth")
+
+		var options = NumberOptions()
+		options.maximumFractionDigits = 40
+		for text in ["0.12345678901234567891", "12345678901234567890.123456789", "0.0000000000000000000000000000000000001"] {
+			let value = try XCTUnwrap(Decimal(string: text))
+			options.usesGrouping = false
+			XCTAssertTrue(args.set("n", to: value, options: options))
+			XCTAssertEqual(bundle.format("n", args: args), text)
+		}
+
+		// The largest and smallest exponents a `Decimal` has.
+		for exponent in [127, -128] {
+			let value = Decimal(sign: .plus, exponent: exponent, significand: 1)
+			XCTAssertTrue(args.set("n", to: value), "10^\(exponent)")
+		}
+	}
+
+	/// What the library cannot hold is refused, and the argument is left as it
+	/// was.
+	func testADecimalThatDoesNotFitIsRefused() throws {
+		let bundle = try plainBundle("n = { $n }")
+		let args = try XCTUnwrap(FluentArgs())
+		args.set("n", to: 7)
+		XCTAssertFalse(args.set("n", to: Decimal.nan))
+		XCTAssertFalse(args.set("n", to: Decimal.greatestFiniteMagnitude))
+		XCTAssertEqual(bundle.format("n", args: args), "7")
+	}
+
+	/// An integer with options is exact too, past where a `Double` is.
+	func testAnIntegerWithOptions() throws {
+		let bundle = try plainBundle("n = { $n }")
+		let args = try XCTUnwrap(FluentArgs())
+		var options = NumberOptions()
+		options.usesGrouping = false
+		XCTAssertTrue(args.set("n", to: 9_007_199_254_740_993, options: options))
+		XCTAssertEqual(bundle.format("n", args: args), "9007199254740993")
+	}
+
 	/// An ordinal selects on the rank rather than the count: 2 is `two`,
 	/// which English counting never uses.
 	func testAnOrdinal() throws {

@@ -366,6 +366,20 @@ public final class FluentArgs {
 		name.withCString { fluent_args_set_int64(handle, $0, Int64(value)) }
 	}
 
+	/// A decimal, kept exactly, which is what a price or a measurement wants
+	/// and a `Double` cannot do for so much as 0.1.
+	///
+	/// Make one with `Decimal(string: "0.1")`: Swift reads a literal such as
+	/// `let price: Decimal = 0.1` as a `Double` first. False, with nothing
+	/// set, for a `Decimal` that is not a number, or one of 39 digits that the
+	/// library has no room for.
+	@discardableResult
+	public func set(_ name: String, to value: Decimal) -> Bool {
+		name.withCString { name in
+			value.description.withCString { fluent_args_set_decimal(handle, name, $0) }
+		}
+	}
+
 	/// A number written the way `options` asks, which a translation's own
 	/// `NUMBER()` options are layered over: an amount handed in as a
 	/// currency stays one.
@@ -373,6 +387,24 @@ public final class FluentArgs {
 	public func set(_ name: String, to value: Double, options: NumberOptions) -> Bool {
 		name.withCString { name in
 			options.withCOptions { fluent_args_set_number_with(handle, name, value, $0) }
+		}
+	}
+
+	/// An integer written the way `options` asks.
+	@discardableResult
+	public func set(_ name: String, to value: Int, options: NumberOptions) -> Bool {
+		name.withCString { name in
+			options.withCOptions { fluent_args_set_int64_with(handle, name, Int64(value), $0) }
+		}
+	}
+
+	/// A decimal written the way `options` asks.
+	@discardableResult
+	public func set(_ name: String, to value: Decimal, options: NumberOptions) -> Bool {
+		name.withCString { name in
+			value.description.withCString { text in
+				options.withCOptions { fluent_args_set_decimal_with(handle, name, text, $0) }
+			}
 		}
 	}
 

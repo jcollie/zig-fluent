@@ -148,7 +148,8 @@ final class Model {
 		shared = catalog.format("shared-with-you", in: index, args: args) ?? "—"
 
 		args.removeAll()
-		args.set("used", to: 12345.678)
+		// 12345.678, exactly. The literal would be read as a `Double`.
+		args.set("used", to: Decimal(sign: .plus, exponent: -3, significand: 12_345_678))
 		args.set("total", to: 50000)
 		storage = catalog.format("storage", in: index, args: args) ?? "—"
 
